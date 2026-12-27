@@ -21,6 +21,8 @@
     ·
     <a href="https://openmeetings.ai/api">API reference</a>
     ·
+    <a href="https://www.npmjs.com/package/@openmeetings/calls">npm package</a>
+    ·
     <a href="#get-in-a-call-with-your-bot-about-5-minutes">5-minute quickstart</a>
     ·
     <a href="#contributing">Contributing</a>
@@ -72,6 +74,16 @@ The app is a **calling API** first, and a desktop app that uses it. One HTTP API
 </picture>
 
 Browse and try it at **[openmeetings.ai/api](https://openmeetings.ai/api)**, read the **[API guide](docs/api/README.md)**, or import **[`openapi.yaml`](docs/api/openapi.yaml)** into your client. The bundled MCP server is a thin client of this API; [docs/api/mcp.md](docs/api/mcp.md) maps the tools onto the endpoints.
+
+### Just the calling part, as an npm package
+
+**[`@openmeetings/calls`](https://www.npmjs.com/package/@openmeetings/calls)** is the subset of this project that knows how to control the meeting services: join a call, speak, hear, chat and leave. It has no agent, turn-taking, avatar or MCP server, so you bring your own. It is a plain JavaScript library (MIT, alpha) that runs in your own Node process and drives Chrome through Playwright.
+
+```sh
+npm install @openmeetings/calls playwright-core
+```
+
+From plain Node it covers Google Meet, Zoom, Teams and Slack huddles. Screen sharing and WhatsApp, Telegram and phone calls need its Electron host, which is what the desktop app uses. The source and docs are in [`packages/calls`](packages/calls/README.md).
 
 ---
 
