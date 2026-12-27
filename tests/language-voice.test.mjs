@@ -76,6 +76,14 @@ test('a Polly voice: the listed one, its region, and only engines that can be re
   }
 });
 
+test('a bilingual Polly voice is found though Polly files it under English', async () => {
+  const raw = [...POLLY, pv('Arjun', 'en-IN', 'generative')];
+  assert.equal(pickPollyVoice(raw, 'hi-IN', { hosted: true }).id, 'Arjun');
+  const arjun = { ttsProvider: 'polly', pollyVoice: 'Arjun', pollyEngine: 'generative' };
+  const c = ctx({ loadPolly: async () => ({ raw, hosted: true }) });
+  for (const tag of ['hi-IN', 'en-IN']) assert.equal((await planVoice({ tag, voice: arjun, ctx: c })).use, 'own', tag);
+});
+
 test('an English voice gives way in German, and comes back with English', async () => {
   const de = await planVoice({ tag: 'de-DE', previousTag: 'en-US', voice: STEPHEN, ctx: withPolly() });
   assert.equal(de.use, 'auto');

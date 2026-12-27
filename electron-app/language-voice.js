@@ -122,6 +122,12 @@ function voiceLanguage(voice, ctx) {
 function speaks(voice, tag, ctx) {
   const base = languageBase(tag);
   if (providerOf(voice, ctx) === 'elevenlabs') return !!ctx.hasElevenLabsKey && ELEVENLABS_LANGUAGES.has(base);
+  if (providerOf(voice, ctx) === 'polly') {
+    const id = voice.pollyVoice || 'Stephen';
+    if (Object.keys(POLLY_BY_TAG).some((t) => POLLY_BY_TAG[t][0] === id && languageBase(t) === base)) return true;
+    const known = (ctx.pollyRaw || []).find((v) => v.Id === id);
+    if ((known?.AdditionalLanguageCodes || []).some((c) => languageBase(c) === base)) return true;
+  }
   const own = voiceLanguage(voice, ctx);
   return own === null || own === base;
 }
@@ -143,7 +149,13 @@ function pickPollyVoice(raw, tag, { hosted = false } = {}) {
   const engines = hosted ? ['generative', 'neural'] : ['generative', 'neural', 'standard'];
   const pool = pollyEntries(raw, { languages: [tag], engines })
     .filter((v) => languageBase(v.locale) === languageBase(tag));
-  const listed = (t) => pool.find((v) => v.id === POLLY_BY_TAG[t]?.[0] && v.engine === POLLY_BY_TAG[t][1]);
+  // Looked up by name, not language: Polly files a bilingual voice under one
+  // language only (Arjun, who speaks Hindi, is an en-IN voice).
+  const listed = (t) => {
+    const [id, engine] = POLLY_BY_TAG[t] || [];
+    const v = (raw || []).find((r) => r.Id === id && (r.SupportedEngines || []).includes(engine));
+    return v && engines.includes(engine) ? { id, engine, locale: t } : null;
+  };
   const byEngine = [...pool].sort((a, b) => engines.indexOf(a.engine) - engines.indexOf(b.engine));
   const sameBase = Object.keys(POLLY_BY_TAG).filter((t) => languageBase(t) === languageBase(tag));
   return listed(tag)
