@@ -92,7 +92,9 @@ const PREFERENCES = {
     minItems: 1,
     description:
       'Phrases the bot picks from for short acks (when wordCount is between ' +
-      'ackShortMin and ackLongMin). One is chosen at random per ack.',
+      'ackShortMin and ackLongMin). One is chosen at random per ack. While ' +
+      'captionLanguage is not English, the default phrases give way to short ' +
+      'listening sounds; phrases you set yourself are used as written.',
   },
   ackLongPhrases: {
     type: 'string[]',
@@ -111,7 +113,8 @@ const PREFERENCES = {
     ],
     minItems: 1,
     description:
-      'Phrases the bot picks from for long acks (when wordCount >= ackLongMin).',
+      'Phrases the bot picks from for long acks (when wordCount >= ackLongMin). ' +
+      'The defaults are English, so they are not used in other languages.',
   },
   // The language the bot LISTENS in — Meet's "Language of the meeting" caption
   // setting, applied automatically when the bot joins a call.
@@ -205,7 +208,9 @@ const PREFERENCES = {
       "BCP-47 tag for the language the bot listens in, e.g. 'de-DE', 'es-ES', " +
       "'en-GB'. Applied to Meet's \"Language of the meeting\" when the bot joins " +
       'a call. Empty leaves whatever Meet is already set to. Meet has no ' +
-      'host-level control for this, so each bot sets its own.',
+      'host-level control for this, so each bot sets its own. The voice follows: ' +
+      'one that cannot speak this language is swapped for one that can, and comes ' +
+      'back with its own language.',
   },
   listenSource: {
     type: 'string',

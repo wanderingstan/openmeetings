@@ -2316,6 +2316,7 @@ const localServer = new globalThis.LocalServer({
   },
   onListFonts: () => listLocalFonts(),
   onListPollyVoices: () => listPollyVoicesNow(),
+  getLanguageVoice: () => _languageVoice,
 
   onJoinCall: (meetCode, botName) => {
     console.log('[local-server] Join call requested by agent:', meetCode, botName);
@@ -2749,6 +2750,7 @@ const localServer = new globalThis.LocalServer({
     const result = await captionSource().setLanguage(want);
     if (result && result.ok) {
       console.log('[local-server] Caption language →', result.language);
+      const previousTag = store?.get('captionLanguage') || '';
       // Record what's now live, so the other paths into here (the join-time
       // pref, a preference write) can see the work is already done rather than
       // walking Meet's Settings dialog a second time for the same value.
@@ -2773,6 +2775,8 @@ const localServer = new globalThis.LocalServer({
       } catch (err) {
         console.warn('[local-server] Could not save captionLanguage:', err.message);
       }
+      // The voice changes with the language, and the agent is told to which.
+      result.voice = await matchVoiceToLanguage({ tag: result.language, previousTag });
     } else console.warn('[local-server] Caption language change failed:', result && result.error);
     return result;
   },
@@ -3480,8 +3484,7 @@ const localServer = new globalThis.LocalServer({
     // reply is already stashed and ready; don't ack over it.
     if (result.ack && localServer.mode === 'active' && localServer.callStatus === 'in-call' && !localServer.bargeInStash) {
       const wordCount = (lastUtterance || '').split(/\s+/).filter(Boolean).length;
-      const prefs = require('./preferences-schema').PREFERENCES;
-      const longMin = Number(store?.get('ackLongMin')) || prefs.ackLongMin.default;
+      const ackPrefs = require('./ack').getPrefs(store); // in the call's language
       // Same rule as the builtin decider: a long ack asserts the speaker has
       // FINISHED, so it needs an utterance that looks finished — not merely a
       // long one. See ack/builtin.js. Heuristic judge only; an ack must be
@@ -3489,12 +3492,10 @@ const localServer = new globalThis.LocalServer({
       let ackComplete = false;
       try { ackComplete = !!require('./completeness').heuristicComplete(lastUtterance || '').complete; }
       catch { /* treat as unfinished */ }
-      const arr = (wordCount >= longMin && ackComplete)
-        ? (store?.get('ackLongPhrases') || prefs.ackLongPhrases.default)
-        : (store?.get('ackShortPhrases') || prefs.ackShortPhrases.default);
+      const isLong = wordCount >= ackPrefs.ackLongMin && ackComplete;
+      const arr = isLong ? ackPrefs.ackLongPhrases : ackPrefs.ackShortPhrases;
       const phrase = arr[Math.floor(Math.random() * arr.length)];
       if (phrase) {
-        const isLong = arr === (store?.get('ackLongPhrases') || prefs.ackLongPhrases.default);
         console.log(ts(), `👂 [ack] (triage-gated) Playing: ${JSON.stringify(phrase)} (${result.ms}ms after floor-open, ${isLong ? 'long' : 'short'})`);
         ackTtsPending = true;
         // Same rule as the other ack site, from the same function (#534). This
@@ -3794,6 +3795,7 @@ const localServer = new globalThis.LocalServer({
     // way it does for a set-config write, so a value changed mid-call shows up in
     // Bot Settings instead of the boot-time snapshot.
     notifyConfigChanged(key, value);
+    if (VOICE_KEYS.includes(key)) noteVoiceChosen();
     // Live-apply hooks per-key. Anything we leave out is read on next use
     // (the ack thresholds, for example, are read every time a thinking state
     // fires — no live-apply needed).
@@ -3841,6 +3843,8 @@ const localServer = new globalThis.LocalServer({
       // work, and re-walking Meet's Settings dialog would cover the caption
       // region (making the bot briefly deaf) to reach the state it's already in.
       const want = String(value || '').trim();
+      // Outside a call, or with the language cleared, only the voice changes.
+      if (localServer.callStatus !== 'in-call' || !want) matchVoiceToLanguage();
       if (localServer.callStatus === 'in-call' && want
           && !_captionLanguageInFlight
           && !captionLanguageAlreadyApplied(localServer.roomId, want)) {
@@ -5950,7 +5954,11 @@ async function checkHostedPolly() {
     const r = await websiteRequest('/api/tts/usage');
     const u = r.status === 200 ? r.json : null;
     const available = !!(u && Array.isArray(u.voices) && u.spentMicros < u.limitMicros);
+    const wasAvailable = !!tts.hostedPolly;
     tts.hostedPolly = available ? u : null;
+    // Hosted voices just appeared (launch, sign-in): there may be a better one
+    // for the bot's language than the one it settled for.
+    if (available && !wasAvailable && store?.get('captionLanguage')) matchVoiceToLanguage();
     if (available) listPollyVoicesNow().catch(() => {}); // the picker's roster, if Polly goes through the site
     if (u) {
       console.log(`[polly] hosted voices: $${(u.spentMicros / 1e6).toFixed(2)} of $${(u.limitMicros / 1e6).toFixed(2)} used this month${available ? '' : ' (used up)'}`);
@@ -7479,10 +7487,8 @@ let ackCachePrewarmedForCall = false;
 function prewarmAckCache() {
   if (ackCachePrewarmedForCall) return;
   ackCachePrewarmedForCall = true;
-  const prefs = require('./preferences-schema').PREFERENCES;
-  const shortPhrases = store?.get('ackShortPhrases') || prefs.ackShortPhrases.default;
-  const longPhrases = store?.get('ackLongPhrases') || prefs.ackLongPhrases.default;
-  const ackPhrases = [...new Set([...shortPhrases, ...longPhrases])];
+  const { ackShortPhrases, ackLongPhrases } = require('./ack').getPrefs(store); // in the call's language
+  const ackPhrases = [...new Set([...ackShortPhrases, ...ackLongPhrases])];
   console.log(ts(), `🔥 [tts] pre-warming cache for ${ackPhrases.length} ack phrases`);
   for (const phrase of ackPhrases) {
     tts.synthesize(phrase).catch((err) => {
@@ -7707,17 +7713,113 @@ function pollyVoiceFor(name) {
   return matches.find((v) => v.engine === want) || matches[0];
 }
 function listPollyVoicesNow() {
-  return pollyHostedRoster().then((hosted) => hosted
-    || require('./voice-catalog.js').listPollyVoices({ region: tts.pollyRegion })).then((vs) => {
+  return pollyRoster().then(({ raw }) => {
+    const vs = require('./voice-catalog.js').pollyEntries(raw, { languages: [store?.get('captionLanguage')] });
     if (vs.length) pollyVoiceList = vs;
     return vs;
   });
 }
-// The hosted voices, when Polly goes through openmeetings.ai rather than this
-// machine's own AWS sign-in; null otherwise (then AWS lists them).
-async function pollyHostedRoster() {
-  if (!tts.hostedPolly || (await tts.pollyMode()) !== 'hosted') return null;
-  return require('./voice-catalog.js').pollyEntries(tts.hostedPolly.voices);
+// Every Polly voice this bot can reach, as Polly describes them: the site's list
+// when Polly goes through openmeetings.ai, else what this machine's own AWS
+// sign-in sees ([] without one).
+async function pollyRoster() {
+  if (tts.hostedPolly && (await tts.pollyMode()) === 'hosted') return { raw: tts.hostedPolly?.voices || [], hosted: true };
+  return { raw: await require('./voice-catalog.js').describePollyVoices({ region: tts.pollyRegion }), hosted: false };
+}
+
+// --- the voice follows the language (language-voice.js decides which) --------
+
+const { VOICE_KEYS, snapshotVoice, recordChoice, planVoice, languageName } = require('./language-voice.js');
+// What the language did to the voice: { tag, language, label, use }, or null
+// when no language is set. Read by list_voices and the panel, because an
+// automatic voice is deliberately not in the voice preferences.
+let _languageVoice = null;
+let _languageVoiceRun = 0; // the newest request wins; planning is async
+
+// Give the bot a voice for the language it is in. Never throws: a language
+// change that worked must not be reported as failed over the voice.
+async function matchVoiceToLanguage({ tag = String(store?.get('captionLanguage') || '').trim(), previousTag = '' } = {}) {
+  const run = ++_languageVoiceRun;
+  try {
+    const [systemVoices, voiceboxProfiles] = tag
+      ? await Promise.all([enumerateSystemVoices(), store.get('ttsProvider') === 'voicebox' ? listVoiceboxProfiles() : []])
+      : [[], []];
+    const plan = await planVoice({
+      tag,
+      previousTag,
+      voice: snapshotVoice((k) => store.get(k)),
+      choices: store.get('voiceByLanguage') || {},
+      ctx: {
+        hasElevenLabsKey: !!tts.apiKey,
+        hasHostedPolly: !!tts.hostedPolly,
+        systemVoices,
+        voiceboxProfiles,
+        canEspeak: process.platform === 'linux' && !!tts._linuxTtsBin(),
+        loadPolly: pollyRoster,
+      },
+    });
+    if (run !== _languageVoiceRun) return _languageVoice; // a newer change took over
+    if (tag) store.set('voiceByLanguage', plan.choices);
+    if (plan.use === 'choice') {
+      // The user's own voice for this language: put it back in Settings too.
+      for (const k of VOICE_KEYS) {
+        if (plan.voice[k]) store.set(k, plan.voice[k]); else store.delete(k);
+      }
+    }
+    // In the audio queue, so a line already being spoken in a one-off `voice`
+    // finishes, and restores, before this lands.
+    enqueueAudio(async () => {
+      if (run !== _languageVoiceRun) return;
+      const before = tts._cacheKey('');
+      applyVoice(plan.voice, { tag, fallbackSystemVoice: plan.fallbackSystemVoice });
+      if (tts._cacheKey('') !== before && ackCachePrewarmedForCall) { ackCachePrewarmedForCall = false; prewarmAckCache(); }
+    });
+    _languageVoice = tag ? { tag, language: languageName(tag), label: plan.label, use: plan.use } : null;
+    console.log('[voice] language', tag || '(none)', '→', plan.use, plan.label);
+    notifyConfigChanged('languageVoice', _languageVoice);
+    if (tag) listPollyVoicesInUse();
+  } catch (err) {
+    console.warn('[voice] could not match the voice to the language:', err.message);
+  }
+  return _languageVoice;
+}
+
+// speak(voice: "Polly …") looks names up in pollyVoiceList, which covers one
+// language besides English; refresh it when Polly is already in play.
+function listPollyVoicesInUse() {
+  if (pollyVoiceList.length) listPollyVoicesNow().catch(() => {});
+}
+
+// Point the speech engine at a whole voice, defaults included: updateConfig
+// skips empty values, which would leave the last language's voice behind.
+function applyVoice(voice, { tag = '', fallbackSystemVoice = '' } = {}) {
+  const defaults = new globalThis.TTSProvider();
+  tts.updateConfig({
+    provider: voice.ttsProvider || 'auto',
+    voiceId: process.env.VIBECONF_TTS_VOICE || voice.ttsVoiceId || defaults.voiceId,
+    // The OS voice doubles as the fallback when a provider fails.
+    macosVoice: fallbackSystemVoice || voice.macosVoice || defaults.macosVoice,
+    voiceboxProfileId: voice.voiceboxProfileId,
+    voiceboxEngine: voice.voiceboxEngine || defaults.voiceboxEngine,
+    pollyVoice: voice.pollyVoice || defaults.pollyVoice,
+    pollyEngine: voice.pollyEngine || defaults.pollyEngine,
+    language: tag,
+  });
+}
+
+// The user (or their agent, asked to) picked a voice: from Settings, set_voice
+// or a preference. A voice is several keys written one after another, so wait
+// for the last of them, then remember it for the language the bot is in.
+let _voiceChoicePending = false;
+function noteVoiceChosen() {
+  if (_voiceChoicePending) return;
+  _voiceChoicePending = true;
+  queueMicrotask(() => {
+    _voiceChoicePending = false;
+    const tag = String(store?.get('captionLanguage') || '').trim();
+    store.set('voiceByLanguage', recordChoice(store.get('voiceByLanguage') || {}, snapshotVoice((k) => store.get(k)), tag));
+    matchVoiceToLanguage();
+  });
 }
 
 // Fetch voice profiles from a locally running Voicebox instance's GET /profiles.
@@ -10511,6 +10613,9 @@ app.whenReady().then(async () => {
   // conversation is about "the British one", not nPczCjzI2devNBz1zQrb. The
   // other two providers already accept names; ElevenLabs was the odd one out.
   warmElevenLabsVoiceNames();
+
+  // A bot saved in another language starts up with a voice for it.
+  if (store.get('captionLanguage')) matchVoiceToLanguage();
 
   // P2 real voices: if no ElevenLabs key is stored, load it from a credentials file
   // pointed at by VIBECONF_CREDENTIALS_FILE (de-hardcoded — no baked-in personal
@@ -14307,6 +14412,9 @@ function setupIPC() {
     if (key === 'avatarPostureShifts' || key === 'botName') pushAvatarPosture();
     if (key === 'meetViewSize') applyMeetViewSize();
     if (key === 'botName') applyAllWindowTitles();
+    // The voice follows the language. In a call the language set here applies
+    // from the next one, so the voice waits for it too.
+    if (key === 'captionLanguage' && localServer.callStatus !== 'in-call') matchVoiceToLanguage();
     if (key === 'watchSharedScreen') reconcileScreenSettleWatcher();
     // The background is settable from Bot Settings now, not just by the agent.
     // Without this the in-call avatar kept the OLD background until the next
@@ -17015,9 +17123,13 @@ function setupIPC() {
     for (const k of ['pollyVoice', 'pollyEngine', 'pollyRegion', 'pollySource']) {
       if (config[k]) store.set(k, config[k]);
     }
+    if (config.provider || config.voiceId) noteVoiceChosen();
   });
 
-  // Amazon Polly's English voices for the picker: [{ id, name, engine, locale,
+  // The voice in use because of the language, for the picker to say so.
+  ipcMain.handle('get-language-voice', () => _languageVoice);
+
+  // Amazon Polly's voices for the picker (English, and the bot's language): [{ id, name, engine, locale,
   // gender }], [] when this machine has no AWS credentials.
   ipcMain.handle('list-polly-voices', async () => listPollyVoicesNow().catch(() => []));
 

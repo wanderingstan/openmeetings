@@ -8,7 +8,7 @@
 // Providers, best first:
 //   ElevenLabs  the account's voices, with the machine's key (app-level ttsApiKey)
 //   Voicebox    a locally running Voicebox server's profiles
-//   Polly       Amazon Polly's English voices, when this machine has AWS credentials
+//   Polly       Amazon Polly's voices, when this machine has AWS credentials
 //   built-in    the OS's own voices (`say` on macOS, SAPI on Windows)
 //
 // Pure Node (fetch, child_process): no Electron.
@@ -63,16 +63,21 @@ async function listVoiceboxProfiles(url = 'http://127.0.0.1:17493') {
   }
 }
 
-// Amazon Polly's English voices, one entry per voice and engine worth
-// offering (neural, generative). Never throws: [] when there are no AWS
+// Amazon Polly's voices, one entry per voice and engine worth offering
+// (neural, generative): the English ones, plus those for `languages`. Never throws: [] when there are no AWS
 // credentials or the call fails, so a machine without AWS just has no Polly
 // group. Cached per region for ten minutes: the roster changes a few times a
 // year and DescribeVoices costs a round trip.
 const POLLY_ENGINES = ['neural', 'generative'];
-const _pollyCache = new Map(); // region -> { at, voices }
-async function listPollyVoices({ region = 'us-east-1', send } = {}) {
+const _pollyCache = new Map(); // region -> { at, raw }
+async function listPollyVoices({ region, send, languages } = {}) {
+  return pollyEntries(await describePollyVoices({ region, send }), { languages });
+}
+
+// The whole roster as Polly describes it, every language and engine.
+async function describePollyVoices({ region = 'us-east-1', send } = {}) {
   const hit = _pollyCache.get(region);
-  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.voices;
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.raw;
   try {
     if (!send) {
       const { PollyClient, DescribeVoicesCommand } = require('@aws-sdk/client-polly');
@@ -86,22 +91,24 @@ async function listPollyVoices({ region = 'us-east-1', send } = {}) {
       all.push(...(res.Voices || []));
       token = res.NextToken;
     } while (token);
-    const voices = pollyEntries(all);
-    _pollyCache.set(region, { at: Date.now(), voices });
-    return voices;
+    _pollyCache.set(region, { at: Date.now(), raw: all });
+    return all;
   } catch (err) {
     console.warn('[polly] voice list failed:', err?.name || '', err?.message || err);
     return [];
   }
 }
 
-// DescribeVoices output -> [{ id, name, engine, locale, gender }], English
-// only, US first, then by name and engine. Split out to test without AWS.
-function pollyEntries(raw) {
+// DescribeVoices output -> [{ id, name, engine, locale, gender }]: English, and
+// any other `languages` (tags) asked for. US first, then by locale, name and
+// engine. Split out to test without AWS.
+function pollyEntries(raw, { languages = [], engines = POLLY_ENGINES } = {}) {
+  const { languageBase } = require('./language-voice.js'); // lazy: it requires this file
+  const wanted = new Set(['en', ...languages.filter(Boolean).map(languageBase)]);
   const out = [];
   for (const v of raw || []) {
-    if (!/^en-/.test(v.LanguageCode || '')) continue;
-    for (const engine of POLLY_ENGINES) {
+    if (!wanted.has(languageBase(v.LanguageCode))) continue;
+    for (const engine of engines) {
       if (!(v.SupportedEngines || []).includes(engine)) continue;
       out.push({ id: v.Id, name: v.Name || v.Id, engine, locale: v.LanguageCode, gender: v.Gender || '' });
     }
@@ -182,5 +189,5 @@ function pickRandomVoice(voices, random = Math.random) {
 
 module.exports = {
   WHITELISTED_SYSTEM_STANDARD, goodSystemVoices, tierOf,
-  listSystemVoices, listVoiceboxProfiles, listElevenLabsVoices, listPollyVoices, pollyEntries, listAllVoices, pickRandomVoice,
+  listSystemVoices, listVoiceboxProfiles, listElevenLabsVoices, listPollyVoices, describePollyVoices, pollyEntries, listAllVoices, pickRandomVoice,
 };

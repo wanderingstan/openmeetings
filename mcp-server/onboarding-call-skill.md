@@ -361,10 +361,10 @@ asking for the number.
 Someone who does not speak English learns by ear, not from a sentence they cannot parse,
 that this will work in their language.
 
-**Skip it when there is no ElevenLabs key.** The operating system's built-in voices are tied
-to a language: pushing Spanish text through an English system voice produces a mangled
-accent, which advertises the opposite of what you are trying to show. With OS voices, just
-ask for the number.
+**Skip it when there is no ElevenLabs key.** Amazon and built-in voices are each made for one
+language, and only change once the language is set: Spanish text in an English voice has a
+mangled accent, which advertises the opposite of what you are trying to show. Without
+ElevenLabs, just ask for the number.
 
 Then `set_caption_language` with the matching tag: 1 `en-US`, 2 `en-GB`, 3 `es-ES`,
 4 `fr-FR`, 5 `de-DE`, 6 `it-IT`, 7 `pt-BR`, 8 `ja-JP`, 9 `cmn-Hans-CN`, 10 `ko-KR`,
@@ -375,8 +375,8 @@ people who cannot easily say what they want, not the limit. Meet supports far mo
 bare tag like `es` resolves to the first regional variant it offers.
 
 It takes a few seconds (it walks Meet's Settings dialog). Once it lands, **switch to
-speaking that language yourself** for the rest of the call, and prefer a voice suited to it
-(see Voice). If they picked English, say so briefly and move on — do not make a ceremony of it.
+speaking that language yourself** for the rest of the call. The voice changes with it by
+itself, to one made for that language, unless theirs already speaks it. If they picked English, say so briefly and move on: no ceremony.
 
 ### Name
 

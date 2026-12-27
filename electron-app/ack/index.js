@@ -12,8 +12,23 @@
 const builtin = require('./builtin');
 const openaiCompat = require('./openai-compat');
 const prefsSchema = require('../preferences-schema.js');
+const { soundsFor } = require('./sounds');
 
+// The ack settings for the language the call is in. The default phrases are
+// English, so another language gets short listening sounds instead, and no long
+// acks: "Let me think about that" has no sound. Phrases the user wrote
+// themselves are used as written.
 function getPrefs(store) {
+  const prefs = storedPrefs(store);
+  const sounds = soundsFor(store?.get('captionLanguage'));
+  if (!sounds) return prefs;
+  const isDefault = (key) => String(prefs[key]) === String(prefsSchema.PREFERENCES[key].default);
+  if (isDefault('ackShortPhrases')) prefs.ackShortPhrases = sounds;
+  if (isDefault('ackLongPhrases')) { prefs.ackLongPhrases = []; prefs.ackLongMin = Infinity; }
+  return prefs;
+}
+
+function storedPrefs(store) {
   return {
     ackShortMin: Number(store?.get('ackShortMin')) || prefsSchema.PREFERENCES.ackShortMin.default,
     ackLongMin: Number(store?.get('ackLongMin')) || prefsSchema.PREFERENCES.ackLongMin.default,
@@ -91,7 +106,8 @@ async function decide({ text, wordCount, addressivity, mode, recentTranscript, s
   let complete = false;
   try { complete = !!heuristicComplete(text).complete; } catch { /* treat as unfinished */ }
 
-  if (config.provider === 'openai-compat') {
+  // The model is prompted to write English acks, so it sits out other languages.
+  if (config.provider === 'openai-compat' && !soundsFor(store?.get('captionLanguage'))) {
     try {
       const phrase = await openaiCompat.decide({
         text, addressivity, mode, recentTranscript,
@@ -175,4 +191,4 @@ function speakOptionsFor({ pool, anyoneSpeaking, ackVolume }) {
   return Number.isFinite(v) ? { volume: v } : undefined;
 }
 
-module.exports = { decide, warmup, getProviderConfig, getLocalModelConfig, warmupLocalModel, speakOptionsFor };
+module.exports = { decide, warmup, getPrefs, getProviderConfig, getLocalModelConfig, warmupLocalModel, speakOptionsFor };

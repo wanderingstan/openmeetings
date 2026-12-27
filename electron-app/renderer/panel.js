@@ -2495,6 +2495,17 @@ api.invoke('get-upcoming-calendar-events').then((r) => {
   else paintCalendarUpcoming((r && r.events) || [], (r && r.error) || null);
 }).catch(() => {});
 
+// "Speaking German as Daniel": only when the language picked the voice. A voice
+// the user chose is already the one selected.
+function paintLanguageVoiceNote(v) {
+  const el = document.getElementById('languageVoiceNote');
+  if (!el) return;
+  el.textContent = v?.use === 'auto'
+    ? `Speaking ${v.language} as ${v.label}. The voice chosen here returns with its own language; pick another to use it for ${v.language}.`
+    : v?.use === 'none' ? `No ${v.language} voice was found on this computer, so this voice is used.` : '';
+  el.style.display = el.textContent ? '' : 'none';
+}
+
 // Load every config value this window displays, and paint the controls from it.
 //
 // EXTRACTED so it can run more than once. It used to be a bare call at startup,
@@ -2549,6 +2560,7 @@ function loadConfigIntoControls() {
   // #340: one unified picker merging macOS + ElevenLabs + Voicebox. Pre-selects
   // from the saved provider/voice; defaults to Daniel (tts.js's real default).
   populateUnifiedVoices(result).then(() => refreshHostedAbout()).catch(() => {});
+  api.invoke('get-language-voice').then(paintLanguageVoiceNote).catch(() => {});
   if (result?.claudeWorkDir) claudeWorkDirInput.value = result.claudeWorkDir;
   if (result?.agentSession) agentSessionIdInput.value = result.agentSession;
   // Before the first launch there is nothing stored yet, so show the name that

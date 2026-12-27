@@ -174,6 +174,7 @@ class TTSProvider {
     // which is Samantha — female, i.e. the opposite of what picking a male voice
     // was for. Daniel is male, present, and decent, so it stays.
     this.macosVoice = config.macosVoice || (process.platform === 'win32' ? '' : 'Daniel');
+    this.language = config.language || ''; // the call's language (a BCP-47 tag), for espeak
     this.voiceboxUrl = config.voiceboxUrl || 'http://127.0.0.1:17493'; // local Voicebox server
     this.voiceboxProfileId = config.voiceboxProfileId || '';
     this.voiceboxEngine = config.voiceboxEngine || 'kokoro'; // must match what the profile supports
@@ -240,6 +241,7 @@ class TTSProvider {
       this.voiceId,
       this.modelId,
       this.macosVoice,
+      this.language,
       this.voiceboxProfileId,
       this.voiceboxEngine,
       this.pollyVoice,
@@ -264,6 +266,7 @@ class TTSProvider {
     if (config.voiceId) this.voiceId = config.voiceId;
     if (config.modelId) this.modelId = config.modelId;
     if (config.macosVoice) this.macosVoice = config.macosVoice;
+    if ('language' in config) this.language = config.language || '';
     if (config.voiceboxUrl) this.voiceboxUrl = config.voiceboxUrl;
     if (config.voiceboxProfileId) this.voiceboxProfileId = config.voiceboxProfileId;
     if (config.voiceboxEngine) this.voiceboxEngine = config.voiceboxEngine;
@@ -486,14 +489,18 @@ class TTSProvider {
     try {
       fs.writeFileSync(txtPath, text, 'utf8');
       // -f: read the utterance from a file; -w: write a WAV (22.05kHz mono 16-bit
-      // by default). We deliberately DON'T pass -v: the shared `macosVoice` field
+      // by default). We deliberately DON'T pass a voice NAME: the shared `macosVoice` field
       // defaults to a macOS voice name ('Daniel') on non-Windows platforms, which
       // espeak would reject — unlike `say`/SAPI it errors on an unknown voice
-      // rather than substituting. So Linux uses espeak's default voice for now;
-      // an espeak voice picker (via `espeak-ng --voices`) is the follow-up.
+      // rather than substituting. So Linux uses espeak's default voice for the
+      // call's language; an espeak voice picker (via `espeak-ng --voices`) is
+      // the follow-up.
       const args = ['-f', txtPath, '-w', wavPath];
+      const run = (a) => execFileSync(bin, a, { timeout: 20000, stdio: ['ignore', 'ignore', 'pipe'] });
+      const lang = this.language ? require('./language-voice.js').espeakVoice(this.language) : '';
       try {
-        execFileSync(bin, args, { timeout: 20000, stdio: ['ignore', 'ignore', 'pipe'] });
+        // An espeak without that language errors; the default voice still speaks.
+        try { run(lang ? ['-v', lang, ...args] : args); } catch (err) { if (!lang) throw err; run(args); }
       } catch (err) {
         const detail = String(err.stderr || '').trim().split('\n')[0] || err.message;
         throw new Error(`Linux TTS (${bin}) failed: ${detail}`);
