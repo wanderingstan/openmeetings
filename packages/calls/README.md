@@ -1,4 +1,4 @@
-# @vibeconferencing/calls
+# @openmeetings/calls
 
 Be a participant in a call: join, speak, hear, chat and screen share in Google
 Meet, Zoom, Teams, Slack huddles, WhatsApp, Telegram and phone calls (Twilio).
@@ -9,10 +9,11 @@ API holds; the app (`electron-app/`) is its first user.
 
 **Alpha.** Published to npm under the `alpha` tag. The API will change
 between alphas, and a platform can break overnight when it changes its web
-client; the nightly canary is how we find out.
+client; the nightly canary is how we find out. Versions up to 0.1.0-alpha.4 were
+published as `@vibeconferencing/calls`.
 
 ```sh
-npm install @vibeconferencing/calls@alpha playwright-core
+npm install @openmeetings/calls@alpha playwright-core
 ```
 
 ## How it compares
@@ -25,7 +26,7 @@ cloud account, no container, no API key for the calling layer.
 
 | | Runs as | You need | License | Speak, chat, share | Beyond Meet, Zoom, Teams |
 | --- | --- | --- | --- | --- | --- |
-| **@vibeconferencing/calls** | **npm library, in your process** | **Node and Chrome** | **MIT** | **Yes¹** | **Slack huddles, WhatsApp, Telegram, phone¹** |
+| **@openmeetings/calls** | **npm library, in your process** | **Node and Chrome** | **MIT** | **Yes¹** | **Slack huddles, WhatsApp, Telegram, phone¹** |
 | Recall.ai | Hosted API | An account; bots run in their cloud | Commercial | Yes | Slack huddles, Webex |
 | AgentCall | Hosted backend, MIT client | Their backend | MIT client only | Yes, aimed at coding agents | No |
 | joinly | MCP server | Docker | MIT | Speak and chat, no share | No |
@@ -93,7 +94,9 @@ that way in. Survey as of 2026-10-29.
 `electron-app/package.json` depends on `file:../packages/calls` (npm links
 it), with a pnpm override to `link:` (pnpm would otherwise copy it into its
 store). The app requires deep paths, for example
-`require('@vibeconferencing/calls/providers/zoom-provider')`.
+`require('@vibeconferencing/calls/providers/zoom-provider')`. (In the repo the
+package keeps its first name; `scripts/pack.js` writes the npm name into the
+tarball.)
 
 electron-builder 25 won't pack files whose real path is outside
 `electron-app/`, so `before-pack.js` swaps the link for a real copy for the
@@ -102,7 +105,7 @@ length of the pack and `after-pack.js` puts the link back.
 ## Using it
 
 ```js
-const { join } = require('@vibeconferencing/calls');
+const { join } = require('@openmeetings/calls');
 
 const call = await join(link, { name: 'Ada (AI)', profile: './profiles/ada' });
 call.on('caption', (turn) => console.log(turn.speaker, turn.text));

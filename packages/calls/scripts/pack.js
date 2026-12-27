@@ -4,11 +4,18 @@
 // (it moves to the public API after launch); those entries stop at this script.
 //   node scripts/pack.js [output folder]
 // Publish what it prints: npm publish <tarball> --access public --tag alpha
+//
+// On npm the package is @openmeetings/calls. In the repo it keeps its first name,
+// @vibeconferencing/calls, which the app's requires and every checkout's
+// node_modules link use; the new name is written into the tarball here.
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
+
+const REPO_NAME = '@vibeconferencing/calls';
+const NPM_NAME = '@openmeetings/calls';
 
 const root = path.join(__dirname, '..');
 const out = path.resolve(process.argv[2] || process.cwd());
@@ -21,6 +28,15 @@ for (const entry of pkg.files) {
 }
 for (const f of ['README.md', 'LICENSE']) fs.copyFileSync(path.join(root, f), path.join(staging, f));
 
+// The README is written for npm readers already, and names the repo's package on purpose.
+for (const f of fs.readdirSync(staging, { recursive: true })) {
+  if (f === 'README.md' || !/\.(js|ts|md|svg|jsx)$/.test(f)) continue;
+  const file = path.join(staging, f);
+  const text = fs.readFileSync(file, 'utf8');
+  if (text.includes(REPO_NAME)) fs.writeFileSync(file, text.replaceAll(REPO_NAME, NPM_NAME));
+}
+
+pkg.name = NPM_NAME;
 const PUBLIC = ['.', './hosts/playwright', './hosts/electron', './conformance', './package.json'];
 pkg.exports = Object.fromEntries(PUBLIC.map((k) => [k, pkg.exports[k]]));
 delete pkg.devDependencies;
