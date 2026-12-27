@@ -4057,6 +4057,27 @@ async function setStudioSound(enabled) {
   }
 }
 
+// The option for a requested language, or null when Meet does not offer it.
+//
+// data-value is the BCP-47 tag and the one durable, semantic hook here. Exact
+// match first, then a whole-subtag prefix ("es" finds "es-ES", "fi" does not
+// find "fil-PH"), then Meet's own display name ("Spanish (Spain)"). Names need
+// four letters: a short request is a tag, and "es" would match "Estonian".
+//
+// aria-selected is never a reason to pick an option: that is the language
+// already on, not the one asked for.
+function pickCaptionOption(options, want) {
+  const wantLc = String(want || '').trim().toLowerCase();
+  if (!wantLc) return null;
+  const tag = (o) => (o.getAttribute('data-value') || '').toLowerCase();
+  const named = (text) => wantLc.length >= 4 && (text || '').trim().toLowerCase().startsWith(wantLc);
+  return options.find((o) => tag(o) === wantLc)
+    || options.find((o) => tag(o).startsWith(wantLc + '-'))
+    || options.find((o) => named(o.getAttribute('aria-label')))
+    || options.find((o) => named(o.textContent))
+    || null;
+}
+
 // Set the caption language: ⋮ → Settings → Captions → "Meeting language".
 //
 // This is the bot's HEARING, not a display preference. It reads the room through
@@ -4067,11 +4088,11 @@ async function setStudioSound(enabled) {
 //
 // `language` is a BCP-47 tag as Meet spells it in each option's data-value:
 // "es-ES", "es-MX", "en-GB", "cmn-Hans-CN", "ar-x-LEVANT". A bare "es" resolves
-// to the first option whose tag starts with it, so callers can be lazy.
+// to the first option whose tag starts with it, so callers can be lazy. A
+// language Meet does not offer is an error, never the nearest thing to it.
 async function setCaptionLanguage(language) {
   const want = String(language || '').trim();
   if (!want) { console.warn('[caption-language] no language given'); return { ok: false, error: 'no language given' }; }
-  const wantLc = want.toLowerCase();
 
   const waitFor = async (fn, ms = 5000) => {
     const t0 = Date.now();
@@ -4114,17 +4135,22 @@ async function setCaptionLanguage(language) {
 
   const optionsIn = (box) => Array.from(box ? box.querySelectorAll(MEET.captionLanguage.option) : []);
 
-  // data-value is the BCP-47 tag and the one durable, semantic hook here. Exact
-  // match first, then a prefix match so "es" finds "es-ES", then the visible
-  // label as a last resort (Meet's own display text, e.g. "Spanish (Spain)").
-  const pickOption = (opts) => {
-    const tag = (o) => (o.getAttribute('data-value') || '').toLowerCase();
-    return opts.find((o) => tag(o) === wantLc)
-      || opts.find((o) => tag(o).startsWith(wantLc + '-'))
-      || opts.find((o) => tag(o).startsWith(wantLc))
-      || opts.find((o) => (o.getAttribute('aria-label') || '').toLowerCase().startsWith(wantLc))
-      || opts.find((o) => (o.textContent || '').trim().toLowerCase().startsWith(wantLc))
-      || null;
+  // Close the dialog, verifying it went (#416): an abandoned Settings dialog
+  // covers the caption region and the bot goes deaf with no human there to
+  // close it.
+  const closeDialog = async () => {
+    const dialogGone = () => !document.querySelector(MEET.studioSound.settingsDialog);
+    for (let attempt = 0; attempt < 5 && !dialogGone(); attempt++) {
+      const close = await waitFor(() =>
+        document.querySelector(MEET.studioSound.settingsCloseAction) ||
+        findByAriaLabel(MEET.studioSound.closeDialogLabel) ||
+        document.querySelector(MEET.studioSound.closeDialogSelector), 1500);
+      if (close) close.click();
+      await delay(250);
+    }
+    if (!dialogGone()) {
+      console.warn('[caption-language] step5: Settings dialog still open after retries — leaving it to the modal sweeper (#416)');
+    }
   };
 
   _settingsDialogInProgress = true; // #416: hold off the sweeper while we drive the dialog
@@ -4178,7 +4204,7 @@ async function setCaptionLanguage(language) {
         || (selected.getAttribute('aria-label') || '').trim()
         || (selected.textContent || '').trim()) || null;
     }
-    let opt = pickOption(opts);
+    let opt = pickCaptionOption(opts, want);
 
     // Fallback: the menu is deferred/virtualised and rendered nothing we can
     // match. Meet's listbox supports type-ahead (keydown handler on the ul), so
@@ -4191,35 +4217,37 @@ async function setCaptionLanguage(language) {
         await delay(60);
       }
       opts = optionsIn(box);
-      opt = opts.find((o) => o.getAttribute('aria-selected') === 'true') || pickOption(opts);
+      // Only what matches the request. This used to accept whichever option was
+      // aria-selected, which is the language ALREADY on: asked for da-DK, a bot
+      // on cs-CZ reported success with cs-CZ, and that was then saved.
+      opt = pickCaptionOption(opts, want);
     }
 
     if (!opt) {
       const sample = opts.slice(0, 8).map((o) => o.getAttribute('data-value')).filter(Boolean);
       console.warn('[caption-language] step4: no option matched', JSON.stringify(want),
         '— rendered options:', opts.length, JSON.stringify(sample));
-      return { ok: false, error: 'no caption language matched "' + want + '"', optionCount: opts.length };
+      await closeDialog();
+      // Name the variants Meet does have ("es-US" → es-ES, es-MX), so the caller
+      // can choose one knowingly. `noMatch` tells a caller that retrying the
+      // same tag is pointless; every other failure here is worth a retry.
+      const base = want.toLowerCase().split('-')[0] + '-';
+      const similar = opts.map((o) => o.getAttribute('data-value') || '')
+        .filter((t) => t.toLowerCase().startsWith(base));
+      return {
+        ok: false,
+        noMatch: opts.length > 0,
+        error: 'no caption language matched "' + want + '"' + (similar.length ? '. Meet offers: ' + similar.join(', ') : ''),
+        optionCount: opts.length,
+      };
     }
 
     const chosen = opt.getAttribute('data-value') || (opt.getAttribute('aria-label') || '').trim();
     opt.click();
     console.log('[caption-language] step4: selected', JSON.stringify(chosen));
 
-    // 5) Close the dialog, verifying it went (#416) — an abandoned Settings
-    //    dialog covers the caption region and the bot goes deaf with no human
-    //    there to close it.
-    const dialogGone = () => !document.querySelector(MEET.studioSound.settingsDialog);
-    for (let attempt = 0; attempt < 5 && !dialogGone(); attempt++) {
-      const close = await waitFor(() =>
-        document.querySelector(MEET.studioSound.settingsCloseAction) ||
-        findByAriaLabel(MEET.studioSound.closeDialogLabel) ||
-        document.querySelector(MEET.studioSound.closeDialogSelector), 1500);
-      if (close) close.click();
-      await delay(250);
-    }
-    if (!dialogGone()) {
-      console.warn('[caption-language] step5: Settings dialog still open after retries — leaving it to the modal sweeper (#416)');
-    }
+    // 5) Close the dialog.
+    await closeDialog();
     return { ok: true, language: chosen, previous: before || null };
   } catch (e) {
     console.warn('[caption-language] error:', e.message);

@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { runInNewContext } from 'node:vm';
 
 const require = createRequire(import.meta.url);
 const { MEET } = require('../packages/calls/providers/meet-selectors.js');
@@ -55,16 +56,106 @@ test('options are matched by data-value, the one durable hook in that subtree', 
   // generated, so it is what the match keys on.
   const fn = codeOnly(provider.slice(provider.indexOf('async function setCaptionLanguage')));
   assert.match(fn, /getAttribute\('data-value'\)/, 'must read data-value');
-  // Scope to the option matcher. Elsewhere in the flow aria-label is read for a
-  // different reason (naming the combobox), so a whole-function ordering check
-  // would compare the wrong two things.
-  const pick = fn.slice(fn.indexOf('const pickOption'), fn.indexOf('_settingsDialogInProgress = true'));
-  assert.ok(pick.length > 0, 'pickOption should still exist');
-  const dataValueAt = pick.indexOf('data-value');
-  const ariaLabelAt = pick.indexOf('aria-label');
-  assert.ok(dataValueAt > 0, 'pickOption must key on data-value');
-  assert.ok(ariaLabelAt > dataValueAt,
-    'data-value must be tried BEFORE the display label, which is localised prose');
+  // data-value is tried BEFORE the display label, which is localised prose.
+  const opts = [option('xx-XX', 'cmn-Hans-CN lookalike'), option('cmn-Hans-CN', 'Chinese, Mandarin')];
+  assert.equal(picked(opts, 'cmn-Hans-CN'), 'cmn-Hans-CN');
+});
+
+// --- the matcher and the whole walk, run against a stand-in DOM -------------
+
+const option = (value, label, selected = false) => {
+  const o = {
+    clicked: 0,
+    textContent: label,
+    getAttribute: (n) => ({ 'data-value': value, 'aria-label': label, 'aria-selected': String(selected) }[n] ?? null),
+    click: () => { o.clicked += 1; },
+  };
+  return o;
+};
+const pickerSrc = provider.slice(provider.indexOf('function pickCaptionOption'),
+  provider.indexOf('// Set the caption language:'));
+const pickCaptionOption = runInNewContext(`${pickerSrc}; pickCaptionOption`);
+const picked = (opts, want) => pickCaptionOption(opts, want)?.getAttribute('data-value') ?? null;
+
+const MEET_OPTIONS = () => [
+  option('en-US', 'English'), option('cs-CZ', 'Czech (Czechia)'), option('es-ES', 'Spanish (Spain)'),
+  option('es-MX', 'Spanish (Mexico)', true), option('et-EE', 'Estonian (Estonia)'),
+  option('fil-PH', 'Filipino (Philippines)'), option('nb-NO', 'Norwegian (Norway)'), option('tr-TR', 'Turkish (Türkiye)'),
+];
+
+test('the matcher takes only an option that matches the request', () => {
+  const opts = MEET_OPTIONS();
+  assert.equal(picked(opts, 'es-MX'), 'es-MX');
+  assert.equal(picked(opts, 'ES-mx'), 'es-MX');
+  assert.equal(picked(opts, 'es'), 'es-ES', 'a bare language takes its first variant');
+  assert.equal(picked(opts, 'Spanish'), 'es-ES', 'a display name still works');
+  // Seen live 2026-12-26: each of these "succeeded" with the language already on.
+  assert.equal(picked(opts, 'da-DK'), null);
+  assert.equal(picked(opts, 'es-US'), null);
+  assert.equal(picked(opts, 'no-NO'), null);
+  assert.equal(picked(opts, 'fi'), null, 'fi is Finnish, not fil-PH');
+  assert.equal(picked([option('et-EE', 'Estonian (Estonia)')], 'es'), null, 'es is not Estonian');
+  assert.equal(picked(opts, ''), null);
+});
+
+// Runs the real setCaptionLanguage over just enough DOM: a menu, a Settings
+// dialog with a language combobox, and a close button.
+async function walk(want, opts) {
+  let open = false;
+  const dom = { offsetParent: {}, getBoundingClientRect: () => ({ width: 9, height: 9 }), dispatchEvent: () => true };
+  const listbox = {
+    ...dom,
+    querySelectorAll: () => opts,
+    querySelector: () => opts.find((o) => o.getAttribute('aria-selected') === 'true') || null,
+  };
+  const combo = { ...dom, click() {}, getAttribute: (n) => ({ 'aria-label': 'Meeting language', 'aria-controls': 'lb' }[n] ?? null) };
+  const settings = { ...dom, textContent: 'Settings', click: () => { open = true; } };
+  const src = provider.slice(provider.indexOf('function pickCaptionOption'),
+    provider.indexOf("// Detect Meet's intermittent screen-share error modal"));
+  const run = runInNewContext(`let _settingsDialogInProgress = false; ${src}; setCaptionLanguage`, {
+    MEET,
+    console: { log() {}, warn() {} },
+    delay: () => Promise.resolve(),
+    isVisible: () => true,
+    findByAriaLabel: () => null,
+    KeyboardEvent: class {},
+    document: {
+      getElementById: () => listbox,
+      querySelector: (s) => {
+        if (s === MEET.studioSound.moreOptions) return { click() {} };
+        if (s === MEET.studioSound.settingsCloseAction) return { click: () => { open = false; } };
+        return open ? {} : null; // the dialog
+      },
+      querySelectorAll: (s) => (s === MEET.captionLanguage.combobox ? [combo] : [settings]),
+    },
+  });
+  const result = await run(want);
+  return { result, dialogOpen: open, clicked: opts.filter((o) => o.clicked).map((o) => o.getAttribute('data-value')) };
+}
+
+test('a language Meet does not offer is an error, not the language already on', async () => {
+  const { result, dialogOpen, clicked } = await walk('es-US', MEET_OPTIONS());
+  assert.equal(result.ok, false);
+  assert.equal(result.language, undefined);
+  assert.equal(result.noMatch, true);
+  assert.match(result.error, /"es-US".*es-ES, es-MX/, 'and it names the variants there are');
+  assert.deepEqual(clicked, [], 'nothing is changed');
+  assert.equal(dialogOpen, false, 'the dialog must not be left covering the captions');
+});
+
+test('a language Meet offers is selected, reported, and the dialog closed', async () => {
+  const { result, dialogOpen, clicked } = await walk('es', MEET_OPTIONS());
+  assert.deepEqual({ ...result }, { ok: true, language: 'es-ES', previous: 'es-MX' });
+  assert.deepEqual(clicked, ['es-ES']);
+  assert.equal(dialogOpen, false);
+});
+
+test('a saved language Meet does not offer is given up on for the call', () => {
+  // Otherwise every captions-ready opens Settings over the captions again.
+  const fn = main.slice(main.indexOf('function applyCaptionLanguagePref'));
+  const body = fn.slice(0, fn.indexOf('\n}\n'));
+  assert.match(body, /if \(r\?\.noMatch\) _captionLanguageNotOffered = \{ room, language: want \}/);
+  assert.match(body, /_captionLanguageNotOffered\.language === want\) return/);
 });
 
 test('the listbox is resolved via aria-controls, not by searching inside the combobox', () => {
