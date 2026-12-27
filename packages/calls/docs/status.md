@@ -3,7 +3,7 @@
 As of 2026-11-03. The plan is [design.md](design.md) (drafted 2026-10-29);
 this is what happened to it. Phases 0 to 4 are merged to `main`, the app
 ships on the package from v0.8.69 (a candidate, 2026-11-02), and
-`@vibeconferencing/calls@0.1.0-alpha.0` is on npm (2026-11-03).
+the first alpha went to npm on 2026-11-03.
 
 ![Architecture: app, library core, hosts, page](diagrams/architecture.svg)
 
