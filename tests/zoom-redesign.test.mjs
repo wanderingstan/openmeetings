@@ -409,6 +409,13 @@ test('the heartbeat reports a DM as unread, once, until it is read', async () =>
       z.say('Ben', { id: '2', to: 'You', text: 'again' });
       tick();
       assert.deepEqual(unread, [true, false, true]);
+      await provider.readChat();
+      // Someone opens the DM in the bot's window: a new message there still counts.
+      z.tabs.Ben.click();
+      z.say('Ben', { id: '3', to: 'You', text: 'more' });
+      tick();
+      assert.deepEqual(unread, [true, false, true, false, true]);
+      assert.deepEqual(brief(await provider.readChat()), ['Ben (private): psst', 'Ben (private): again', 'Ben (private): more']);
     });
   } finally {
     globalThis.setTimeout = realTimeout;

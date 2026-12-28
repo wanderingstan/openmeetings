@@ -582,10 +582,13 @@ class ZoomProvider extends CallProvider {
   // One chat operation at a time. Reading DMs switches conversation, and a send
   // that ran meanwhile would go to whoever's tab was open.
   _chatTurn(fn) {
-    const run = (this._chatTurns || Promise.resolve()).then(fn);
+    this._chatPending = (this._chatPending || 0) + 1;
+    const run = (this._chatTurns || Promise.resolve()).then(fn).finally(() => { this._chatPending--; });
     this._chatTurns = run.catch(() => {});
     return run;
   }
+
+  chatBusy() { return this._chatPending > 0; }
 
   _directTabs() { return [...this.doc().querySelectorAll(ZOOM.chat.directTab)]; }
   // A DM is showing, or being written: a new one has no tab until its first
@@ -604,11 +607,20 @@ class ZoomProvider extends CallProvider {
     const tries = this._unreadTabs && this._unreadTabs.get(tab.getAttribute('data-label'));
     return this._isUnread(tab) || (tries > 0 && tries < 3);
   }
+  // Someone left a DM open in the bot's window: what arrives there gets no badge.
+  // Remember the tab before going back to Everyone if it holds anything unread.
+  _noteOpenDirect() {
+    const tab = this._directTabs().find((t) => t.getAttribute('aria-pressed') === 'true');
+    if (!tab || !this.scrapeChatMessages().some((m) => !m.self && !(this._direct && this._direct.has(m.id)))) return;
+    this._unreadTabs = this._unreadTabs || new Map();
+    this._unreadTabs.set(tab.getAttribute('data-label'), 1);
+  }
   hasUnreadDirect() { return this._directTabs().some((t) => this._needsReading(t)); }
 
   async readChat() { return this._chatTurn(() => this._readChat()); }
   async _readChat() {
     if (!(await this._ensureChatOpen())) return [];
+    this._noteOpenDirect();
     if (this._awayFromEveryone()) await this._addressEveryone();
     await delay(200);
     const messages = this.scrapeChatMessages();
@@ -710,6 +722,7 @@ class ZoomProvider extends CallProvider {
   async _sendChat(text) {
     if (!(await this._ensureChatOpen())) return false;
     const d = this.doc();
+    this._noteOpenDirect();
     if (!(await this._addressEveryone())) return false;
     const editor = d.querySelector(ZOOM.chat.editor);
     editor.focus();
