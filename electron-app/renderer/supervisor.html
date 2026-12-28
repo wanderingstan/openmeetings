@@ -34,13 +34,21 @@
     * { box-sizing: border-box; margin: 0; padding: 0; }
     /* #301 one-window spike: this page is the sidebar plus an empty stage.
        The selected bot's panel is a separate view the supervisor lays over the
-       stage (SIDEBAR_W / PANEL_W in supervisor-app.js; keep the width equal). */
+       stage (sidebarWidth / PANEL_W in supervisor-app.js). supervisor.js sets
+       --sidebar-w and reports it there, so the two stay equal. */
     html, body { height: 100%; }
     body { display: flex; overflow: hidden; }
     .sidebar {
-      width: 320px; flex: none; height: 100%; overflow-y: auto;
+      position: relative; width: var(--sidebar-w, 240px); flex: none; height: 100%; overflow-y: auto;
       border-right: 1px solid var(--line);
     }
+    /* The divider: drag to resize, double-click for the default width. Inside the
+       sidebar's edge, because the bot's panel is a view laid over the stage. */
+    .resizer {
+      position: absolute; z-index: 3; top: 0; right: 0; bottom: 0; width: 6px;
+      cursor: col-resize; touch-action: none;
+    }
+    .resizer:hover, .resizer:focus-visible, .resizer.dragging { background: var(--line); outline: none; }
     /* Pinned top of the sidebar: the toggle, then the three lists. */
     .topbar {
       position: sticky; top: 0; z-index: 2; background: var(--bg);
@@ -120,19 +128,19 @@
     .stage-action:disabled { opacity: .6; cursor: default; }
 
     /* ── Row actions: merge into a call, and the … menu ──
-       Hidden until the row is hovered or selected, like Claude's own sidebar;
+       Hidden until the row is hovered or selected, like Claude's own sidebar,
+       and taking no space then, so the name gets it;
        merge stays visible whenever there is a call it can join, since that is
        exactly when you reach for it. */
     .row-actions { margin-left: auto; display: flex; gap: 2px; flex: none; }
     .row-act {
       width: 30px; height: 30px; padding: 0; border: none; border-radius: 8px; background: none;
-      color: var(--dim); display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
-      visibility: hidden;
+      color: var(--dim); display: none; align-items: center; justify-content: center; cursor: pointer;
     }
     .row-act svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
     .row-act.more svg { fill: currentColor; stroke: none; }
     .row-act:hover { background: var(--paper); color: var(--text); }
-    .bot:hover .row-act, .bot.selected .row-act, .bot.can-merge .row-act.merge { visibility: visible; }
+    .bot:hover .row-act, .bot.selected .row-act, .bot.can-merge .row-act.merge { display: inline-flex; }
     .row-act.merge { color: var(--up); }
     .row-menu {
       position: fixed; z-index: 50; min-width: 170px; padding: 4px;
@@ -262,6 +270,9 @@
       font-size: 14px; font-weight: 500; color: var(--text);
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }
+    /* No room for the tag: it wraps out of sight, so the name isn't cut for it. */
+    .name.tagged { display: flex; flex-wrap: wrap; align-items: center; height: 1.4em; line-height: 1.4; }
+    .name.tagged .label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
     .tag {
       font-size: 11px; font-weight: 500; color: var(--dim);
       background: var(--surface); border-radius: 6px; padding: 1px 6px; margin-left: 6px;
@@ -404,6 +415,7 @@
     <!-- Pinned to the bottom: who is signed in to vibeconferencing.com. One
          login for the whole app, so it lives here rather than in each bot. -->
     <div class="account" id="account"></div>
+    <div class="resizer" id="resizer" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" tabindex="0"></div>
   </aside>
 
   <div class="rail" id="rail" hidden>
