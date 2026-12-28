@@ -37,8 +37,15 @@ const MODEL_META = {
   window_stride_ms: 10, window_type: 'hann', feature_normalize_type: 'per_feature',
 };
 
-// The cosine threshold SpeakerTracker should use with this model (bench: 0.6).
-const THRESHOLD = 0.6;
+// SpeakerTracker and handoff settings for this model, tuned with
+// scripts/voice-replay.mjs. The first values (0.6 for both) came from clean
+// synthetic voices. In a real room one person's 1.5 to 4 s stretches are only
+// about 0.3 to 0.7 alike, so 0.6 turned three people into eight (live test,
+// 2026-12-23). Lower risks merging two similar voices: raise only with evidence
+// from real rooms.
+const THRESHOLD = 0.42;
+const TRACKER = { threshold: THRESHOLD, minNewVoiceMs: 1500, minGuess: 0.25, minLearnMs: 1500 };
+const HANDOFF = { threshold: 0.35, minMs: 1500 };
 
 const WORKER_SOURCE = String.raw`
 const { parentPort, workerData } = require('node:worker_threads');
@@ -102,4 +109,4 @@ class SpeakerEmbedEngine extends WorkerEngine {
   }
 }
 
-module.exports = { SpeakerEmbedEngine, ARTIFACTS, MODEL_META, THRESHOLD };
+module.exports = { SpeakerEmbedEngine, ARTIFACTS, MODEL_META, THRESHOLD, TRACKER, HANDOFF };

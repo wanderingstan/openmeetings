@@ -97,3 +97,20 @@ test('voiceNamer: while the model is still loading, turns keep the stream name a
   assert.equal(seen[0].isNew, true);
   assert.equal(seen[0].stream, 'mic');
 });
+
+test('a short segment like no known voice is "Someone", and never teaches a voice', () => {
+  const t = new SpeakerTracker({ threshold: 0.42, minGuess: 0.25, minLearnMs: 1500 });
+  t.assign([1, 0, 0], { durationMs: 3000 });
+  assert.equal(t.assign([0, 1, 0], { durationMs: 900 }).name, UNKNOWN_SPEAKER, 'nothing alike: no guess');
+  assert.equal(t.assign([0.3, 0.95, 0], { durationMs: 900 }).name, 'Speaker 1', 'a weak match is still a guess');
+  assert.equal(t.assign([0.6, 0.8, 0], { durationMs: 900 }).name, 'Speaker 1');
+  assert.equal(t.voices[0].segments, 1, 'none of the short ones moved the voice');
+  t.assign([0.6, 0.8, 0], { durationMs: 2000 });
+  assert.equal(t.voices[0].segments, 2);
+});
+
+test('at the voice cap, a stranger is "Someone" rather than the nearest voice', () => {
+  const t = new SpeakerTracker({ maxVoices: 1, minGuess: 0.25 });
+  t.assign([1, 0], { durationMs: 3000 });
+  assert.equal(t.assign([0, 1], { durationMs: 3000 }).name, UNKNOWN_SPEAKER);
+});

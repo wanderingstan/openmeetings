@@ -3485,12 +3485,14 @@ class LocalServer {
     // for that speaker's next turn (#839: with voice labels each voice is its
     // own speaker, and a voice that never speaks again was never closed).
     const newestFinal = new Map(); // speaker -> boolean
+    const finals = new Map(); // speaker -> boolean[], in step with bySpeaker
     for (const t of incoming) {
       if (!t || !t.speaker || typeof t.text !== 'string') continue;
       if (!t.text.trim()) continue;
       const list = bySpeaker.get(t.speaker);
       if (list) list.push(t.text); else bySpeaker.set(t.speaker, [t.text]);
       newestFinal.set(t.speaker, t.final === true);
+      if (finals.has(t.speaker)) finals.get(t.speaker).push(t.final === true); else finals.set(t.speaker, [t.final === true]);
     }
 
     this._noteCaptionActivity(bySpeaker, now);
@@ -3648,6 +3650,12 @@ class LocalServer {
             const nextNorm = this._turnFp(speaker, text);
             if (nextNorm === prevNorm) {
               open.text = text; // cosmetic-only revision — take Meet's tidier copy
+            } else if (prevNorm.startsWith(nextNorm) && finals.get(speaker)[knownCount - 1]) {
+              // Our own transcription settled on less than its live view had: a
+              // handoff split the turn, and the rest is the next turn (#839).
+              // Not new speech, so lastUpdated stays.
+              open.text = text;
+              changed = true;
             } else if (prevNorm.startsWith(nextNorm)) {
               // Truncated replay of the same turn — keep the fuller text we hold.
             } else {

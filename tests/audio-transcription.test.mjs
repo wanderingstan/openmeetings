@@ -234,7 +234,7 @@ test('a handoff inside one segment (a pause too short to end it) is split into t
   const compared = [];
   let named = 0;
   const voices = {
-    threshold: 0.6,
+    handoff: { threshold: 0.6, minMs: 1500 },
     name: async () => `Speaker ${++named}`, // each turn asks once
     compare: async (a, b) => { compared.push([a.length / RATE, b.length / RATE]); return 0.1; },
   };
@@ -252,7 +252,7 @@ test('a handoff inside one segment (a pause too short to end it) is split into t
 });
 
 test('the same voice on both sides of a pause stays one turn', async () => {
-  const voices = { threshold: 0.6, name: async () => 'Speaker 1', compare: async () => 0.9 };
+  const voices = { handoff: { threshold: 0.6, minMs: 1500 }, name: async () => 'Speaker 1', compare: async () => 0.9 };
   const h = harness({ voices });
   h.src.start();
   h.feed('mic', silence(500));

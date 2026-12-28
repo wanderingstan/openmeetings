@@ -50,12 +50,9 @@ const STT_AUDIO_CHANNEL = 'stt-audio';
 const VOICE_PARTIAL_SAMPLES = 32000;
 
 // Handoff check (#839): at a pause inside an open segment, compare the voice
-// in up to HANDOFF_BEFORE_SAMPLES before it with the voice after it, once
-// there is HANDOFF_AFTER_SAMPLES after it. Shorter than that, a voiceprint is
-// too noisy to split a turn on.
-const HANDOFF_BEFORE_SAMPLES = 4 * 16000;
-const HANDOFF_AFTER_SAMPLES = 1.5 * 16000;
-const HANDOFF_MIN_SAMPLES = 1.5 * 16000; // a part this short is not split off
+// in up to this much audio on each side of it. How much each side needs, and
+// how different is different, come with the speaker model (voices.handoff).
+const HANDOFF_MAX_SAMPLES = 4 * 16000;
 
 class CaptionSource extends EventEmitter {
   /** e.g. 'platform', 'audio' */
@@ -246,16 +243,17 @@ class AudioTranscription extends CaptionSource {
   _checkHandoff(stream, st, seg) {
     if (!this._voices || !this._voices.compare || st.checking) return;
     st.checked = st.checked && st.checked.id === seg.id ? st.checked : { id: seg.id, upTo: 0 };
-    const cut = seg.cuts.find((c) => c > st.checked.upTo
-      && c >= HANDOFF_MIN_SAMPLES && seg.audio.length - c >= HANDOFF_AFTER_SAMPLES);
+    const { threshold, minMs } = this._voices.handoff;
+    const min = minMs * 16;
+    const cut = seg.cuts.find((c) => c > st.checked.upTo && c >= min && seg.audio.length - c >= min);
     if (cut === undefined) return;
     st.checked.upTo = cut;
     st.checking = true;
-    const before = seg.audio.subarray(Math.max(0, cut - HANDOFF_BEFORE_SAMPLES), cut);
-    const after = seg.audio.subarray(cut, cut + HANDOFF_BEFORE_SAMPLES);
+    const before = seg.audio.subarray(Math.max(0, cut - HANDOFF_MAX_SAMPLES), cut);
+    const after = seg.audio.subarray(cut, cut + HANDOFF_MAX_SAMPLES);
     this._voices.compare(before, after)
       .then((score) => {
-        if (score === null || score >= this._voices.threshold) return;
+        if (score === null || score >= threshold) return;
         if (st.gate.split(seg.id, cut)) {
           this._log(`[voices] handoff on ${stream} at ${(cut / 16000).toFixed(1)} s (voices ${score.toFixed(2)} alike): new turn`);
         }

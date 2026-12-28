@@ -31,6 +31,13 @@ const DEFAULTS = {
   // a 1 s "yeah" gives a noisy voiceprint, and new voices from noise are the
   // classic online-clustering failure (one person split into five).
   minNewVoiceMs: 1500,
+  // A segment too short to found a voice (or one arriving at the cap) joins its
+  // nearest only if it is at least this alike; below it the answer is
+  // "Someone". An honest blank beats a wrong name. 0 = nearest if at all alike.
+  minGuess: 0,
+  // Segments shorter than this never move a voice's centroid: they get a label,
+  // but their noisy voiceprint doesn't teach the tracker anything.
+  minLearnMs: 0,
   // Hard cap on voices in one session. At the cap a segment joins its nearest.
   maxVoices: 8,
   // A centroid stops moving much after this many segments (a running mean with
@@ -78,14 +85,15 @@ class SpeakerTracker {
       const s = cosine(e, v.centroid);
       if (s > bestScore) { best = v; bestScore = s; }
     }
-    const { threshold, minNewVoiceMs, maxVoices } = this.opts;
+    const { threshold, minNewVoiceMs, maxVoices, minGuess, minLearnMs } = this.opts;
     const canFound = durationMs >= minNewVoiceMs && this._voices.length < maxVoices;
-    if (best && (bestScore >= threshold || !canFound)) {
-      this._absorb(best, e);
+    if (best && (bestScore >= threshold || (!canFound && bestScore >= minGuess))) {
+      // Learn only from a confident match: a guess must not drag the voice.
+      if (bestScore >= threshold && durationMs >= minLearnMs) this._absorb(best, e);
       return { id: best.id, name: best.name, score: bestScore, isNew: false };
     }
     if (!canFound) {
-      // No voices yet and this segment is too short to found one.
+      // Like no voice we know, and too short (or too late) to start one.
       return { id: 0, name: UNKNOWN_SPEAKER, score: bestScore, isNew: false };
     }
     const v = this._found(e);
@@ -152,14 +160,15 @@ const UNKNOWN_SPEAKER = 'Someone';
  * keeps its label when a call app moves it to another audio slot (#839).
  * @param {{embed: (audio: Float32Array) => Promise<{embedding: ArrayLike<number>}>}} engine
  * @param {SpeakerTracker} tracker
- * @param {{rate?: number, minMs?: number, available?: () => boolean, onAssign?: Function}} [opts]
+ * @param {{rate?: number, minMs?: number, available?: () => boolean, onAssign?: Function,
+ *   handoff?: {threshold?: number, minMs?: number}}} [opts]
  *   while `available()` is false (model still downloading) the turn keeps the
  *   stream's name. Once the model is there, a turn it can't place (too short, or
  *   no voice matches and it's too short to start one) is "Someone", never the
  *   stream's name: on a shared mic that name is the laptop owner's, and the
  *   first live test (2026-12-17) gave Stan two names for one voice that way.
  */
-function voiceNamer(engine, tracker, { rate = 16000, minMs = 700, available = () => true, onAssign = () => {} } = {}) {
+function voiceNamer(engine, tracker, { rate = 16000, minMs = 700, available = () => true, onAssign = () => {}, handoff = {} } = {}) {
   return {
     tracker,
     async name(stream, audio) {
@@ -183,7 +192,10 @@ function voiceNamer(engine, tracker, { rate = 16000, minMs = 700, available = ()
       const [x, y] = await Promise.all([engine.embed(a), engine.embed(b)]);
       return cosine(normalise(x.embedding), normalise(y.embedding));
     },
-    threshold: tracker.opts.threshold,
+    // When a pause inside a segment is a handoff (AudioTranscription). Its
+    // threshold is lower than the tracker's: two short stretches of ONE voice
+    // are far less alike than a stretch and a settled centroid.
+    handoff: { threshold: tracker.opts.threshold, minMs: 1500, ...handoff },
   };
 }
 
