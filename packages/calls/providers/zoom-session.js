@@ -158,7 +158,7 @@ function startZoom(host) {
       // ~10s of setup so a slow enable doesn't flap it.
       // The overlay box mounts when Show Captions is on; #live-transcription-
       // subtitle only appears with the first words, so it can't be the test.
-      const captionsOn = !!provider.doc().querySelector(ZOOM.captions.overlayBox);
+      const captionsOn = provider.captionsOn();
       if (captionsReported !== captionsOn && Date.now() - inCallAt > 10000) {
         captionsReported = captionsOn;
         emit(CALL_EVENTS.captionsState, { on: captionsOn });
