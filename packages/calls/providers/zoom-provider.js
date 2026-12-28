@@ -573,7 +573,7 @@ class ZoomProvider extends CallProvider {
       const msg = { id, sender: sender || (parsed && parsed.from) || 'unknown', senderId, text, self };
       // Sent to one person, not the meeting. The older client lists these among
       // the rest, so the message says so itself rather than the tab it's in.
-      if (parsed ? !ZOOM.chat.toEveryoneRe.test(parsed.to) : this._directTabOpen()) msg.private = true;
+      if (parsed ? !ZOOM.chat.toEveryoneRe.test(parsed.to) : this._awayFromEveryone()) msg.private = true;
       out.push(msg);
     }
     return out;
@@ -588,7 +588,13 @@ class ZoomProvider extends CallProvider {
   }
 
   _directTabs() { return [...this.doc().querySelectorAll(ZOOM.chat.directTab)]; }
-  _directTabOpen() { return this._directTabs().some((t) => t.getAttribute('aria-pressed') === 'true'); }
+  // A DM is showing, or being written: a new one has no tab until its first
+  // message, only "New chat" selected, so Everyone not being selected counts too.
+  _awayFromEveryone() {
+    const everyone = this.doc().querySelector(ZOOM.chat.everyoneTab);
+    if (everyone && everyone.getAttribute('aria-pressed') !== 'true') return true;
+    return this._directTabs().some((t) => t.getAttribute('aria-pressed') === 'true');
+  }
   _isUnread(tab) {
     return !!tab.querySelector(ZOOM.chat.unreadBadge) || ZOOM.chat.unreadRe.test(tab.getAttribute('aria-label') || '');
   }
@@ -603,7 +609,7 @@ class ZoomProvider extends CallProvider {
   async readChat() { return this._chatTurn(() => this._readChat()); }
   async _readChat() {
     if (!(await this._ensureChatOpen())) return [];
-    if (this._directTabOpen()) await this._addressEveryone();
+    if (this._awayFromEveryone()) await this._addressEveryone();
     await delay(200);
     const messages = this.scrapeChatMessages();
     await this._readDirect(messages);
@@ -717,7 +723,7 @@ class ZoomProvider extends CallProvider {
       const b = d.querySelector(ZOOM.chat.sendButton);
       return b && !b.disabled && !b.classList.contains(ZOOM.chat.sendDisabledClass) ? b : null;
     }, 1000);
-    if (this._directTabOpen()) {
+    if (this._awayFromEveryone()) {
       console.warn('[zoom] a direct message was opened while writing to Everyone — not sending');
       return false;
     }

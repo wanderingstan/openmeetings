@@ -152,7 +152,7 @@ function startZoom(host) {
       }
 
       // Not while a DM tab is open: that's a read under way, not news.
-      if (!provider._directTabOpen()) {
+      if (!provider._awayFromEveryone()) {
         const newest = newestOtherChatId(provider.scrapeChatMessages());
         if ((newest && !readChatIds.has(newest)) || provider.hasUnreadDirect()) setChatUnread(true);
       }
