@@ -369,6 +369,35 @@ test('a send is refused if a new DM is started while it is being written', async
   assert.equal(send.clicks, 0);
 });
 
+// The panel closes when someone else shares; the button then counts what arrives.
+function closePanel(z, label) {
+  const parts = [z.tabs.Everyone.parent, z.root.querySelector(ZOOM.chat.list), z.editor];
+  parts.forEach((el) => el.remove());
+  const toggle = z.root.add(h('button', { 'aria-label': label }));
+  toggle.onclick = () => { toggle.remove(); parts.forEach((el) => z.root.add(el)); };
+  return toggle;
+}
+for (const label of ['open the chat panel', 'open the chat panel 1 unread message', 'open the chat panel 2 unread messages']) {
+  test(`a closed chat panel is reopened to read and to send: "${label}"`, async () => {
+    const z = dmPage();
+    z.say('Everyone', { id: '1', from: 'Ada', text: 'hello' });
+    const toggle = closePanel(z, label);
+    assert.equal(z.p.hasUnreadBehindPanel(), /unread/.test(label));
+    assert.deepEqual(brief((await quiet(() => z.p.readChat())).value), ['Ada: hello']);
+    assert.equal(toggle.clicks, 1);
+    assert.equal(z.p.hasUnreadBehindPanel(), false);
+    closePanel(z, label);
+    z.editor.focus = () => {};
+    z.root.execCommand = (_c, _u, text) => { z.editor.kids = [text]; return true; };
+    z.root.add(h('button', { class: 'chat-rtf-box__send' })).onclick = () => { z.editor.kids = []; };
+    assert.equal((await quiet(() => z.p.sendChat('hi'))).value, true);
+  });
+}
+
+test('a chat that cannot be opened is an error, not an empty chat', async () => {
+  await quiet(() => assert.rejects(zoom(h('div', { id: 'wc-footer' })).p.readChat(), /Could not open the Zoom chat/));
+});
+
 test('the older layout lists DMs among the rest: the label tells them apart', () => {
   const { p } = zoom(chatItem({ id: '1', from: 'Ada', text: 'all' }), chatItem({ id: '2', from: 'Ben', to: 'You', text: 'you' }),
     chatItem({ id: '3', from: 'You', to: 'Meeting Group Chat', text: 'mine', self: true }), chatItem({ id: '4', from: 'You', to: 'Ben', text: 'to ben', self: true }));
@@ -416,6 +445,15 @@ test('the heartbeat reports a DM as unread, once, until it is read', async () =>
       tick();
       assert.deepEqual(unread, [true, false, true, false, true]);
       assert.deepEqual(brief(await provider.readChat()), ['Ben (private): psst', 'Ben (private): again', 'Ben (private): more']);
+      const toggle = closePanel(z, 'open the chat panel');
+      tick();
+      assert.equal(unread.at(-1), false);
+      toggle.attrs['aria-label'] = 'open the chat panel 1 unread message';
+      toggle.onclick = null; // stuck shut: a failed read must leave it unread
+      tick();
+      assert.equal(unread.at(-1), true, 'news behind a closed panel');
+      await assert.rejects(provider.readChat());
+      assert.equal(unread.at(-1), true);
     });
   } finally {
     globalThis.setTimeout = realTimeout;

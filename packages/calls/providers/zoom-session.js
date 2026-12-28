@@ -154,7 +154,7 @@ function startZoom(host) {
       // Not during a read: the DM it has open isn't news.
       if (!provider.chatBusy()) {
         const newest = newestOtherChatId(provider.scrapeChatMessages());
-        if ((newest && !readChatIds.has(newest)) || provider.hasUnreadDirect()) setChatUnread(true);
+        if ((newest && !readChatIds.has(newest)) || provider.hasUnreadDirect() || provider.hasUnreadBehindPanel()) setChatUnread(true);
       }
 
       // Hearing: the caption overlay, attributed by avatar (#318). captions-state

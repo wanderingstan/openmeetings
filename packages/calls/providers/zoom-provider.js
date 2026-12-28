@@ -615,11 +615,19 @@ class ZoomProvider extends CallProvider {
     this._unreadTabs = this._unreadTabs || new Map();
     this._unreadTabs.set(tab.getAttribute('data-label'), 1);
   }
+  // Zoom closes the panel when someone else starts sharing (#1056), and then the
+  // count on the chat button is the only sign of a new message.
+  hasUnreadBehindPanel() {
+    const d = this.doc();
+    const toggle = d.querySelector(ZOOM.chat.toggle);
+    return !!toggle && !d.querySelector(ZOOM.chat.editor) && ZOOM.chat.unreadRe.test(toggle.getAttribute('aria-label') || '');
+  }
   hasUnreadDirect() { return this._directTabs().some((t) => this._needsReading(t)); }
 
   async readChat() { return this._chatTurn(() => this._readChat()); }
   async _readChat() {
-    if (!(await this._ensureChatOpen())) return [];
+    // Not an empty list: that reads as "nobody has written anything".
+    if (!(await this._ensureChatOpen())) throw new Error('Could not open the Zoom chat, so any messages in it are unread');
     this._noteOpenDirect();
     if (this._awayFromEveryone()) await this._addressEveryone();
     await delay(200);
