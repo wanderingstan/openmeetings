@@ -277,8 +277,12 @@ function renderBots({ bots = [], orphans = [], selected = null, merge = [] }) {
     // The display name is what a person calls this bot; the profile is what the
     // machine calls it. Both, because they routinely differ — and the profile is
     // what every log line, port and folder is named after.
-    const name = el('div', 'name', labelOf(bot));
-    if (bot.isDefault) name.append(el('span', 'tag', 'default'));
+    const name = el('div', 'name');
+    name.append(el('span', 'label', labelOf(bot)));
+    if (bot.isDefault) {
+      name.classList.add('tagged');
+      name.append(el('span', 'tag', 'default'));
+    }
     who.append(name);
     const state = isStarting ? { cls: 'up', text: 'Waking up…' } : describeState(bot);
     // Only something worth saying earns a second line: a call state, or waking
@@ -661,7 +665,10 @@ window.addEventListener('focus', renderAccount);
 // Remembered per machine in localStorage (a convenience, so it may be empty:
 // every read is guarded and the defaults are the full sidebar on Bots).
 
-const SIDEBAR_W = 320; // keep in step with SIDEBAR_W / RAIL_W in supervisor-app.js
+// Keep these in step with the same names in supervisor-app.js.
+const SIDEBAR_W = 240;
+const SIDEBAR_MIN = 200;
+const SIDEBAR_MAX = 420;
 const RAIL_W = 56;
 const MODES = ['bots', 'upcoming', 'history'];
 
@@ -689,14 +696,57 @@ function setCollapsed(collapsed) {
   document.getElementById('sidebar').hidden = collapsed;
   document.getElementById('rail').hidden = !collapsed;
   remember('sidebarCollapsed', collapsed ? '1' : '0');
-  api.invoke('supervisor:layout', { sidebarWidth: collapsed ? RAIL_W : SIDEBAR_W }).catch(() => {});
+  reportWidth(collapsed ? RAIL_W : sidebarW);
 }
+
+function reportWidth(w) {
+  api.invoke('supervisor:layout', { sidebarWidth: w }).catch(() => {});
+}
+
+// The divider. The window is as wide as the sidebar plus one bot panel, so it
+// grows and shrinks with the drag; the sidebar's left edge stays put.
+const resizer = document.getElementById('resizer');
+let sidebarW = SIDEBAR_W;
+let widthFrame = 0;
+function setSidebarWidth(w) {
+  sidebarW = Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Math.round(Number(w)) || SIDEBAR_W));
+  document.documentElement.style.setProperty('--sidebar-w', `${sidebarW}px`);
+  resizer.setAttribute('aria-valuenow', String(sidebarW));
+  remember('sidebarWidth', String(sidebarW));
+  // At most one window resize per frame.
+  if (!widthFrame) widthFrame = requestAnimationFrame(() => { widthFrame = 0; reportWidth(sidebarW); });
+}
+resizer.setAttribute('aria-valuemin', String(SIDEBAR_MIN));
+resizer.setAttribute('aria-valuemax', String(SIDEBAR_MAX));
+resizer.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  resizer.setPointerCapture(e.pointerId);
+  resizer.classList.add('dragging');
+  const grab = sidebarW - e.clientX; // keep the divider under the pointer
+  const move = (ev) => setSidebarWidth(ev.clientX + grab);
+  resizer.addEventListener('pointermove', move);
+  resizer.addEventListener('lostpointercapture', () => {
+    resizer.removeEventListener('pointermove', move);
+    resizer.classList.remove('dragging');
+  }, { once: true });
+});
+resizer.addEventListener('dblclick', () => setSidebarWidth(SIDEBAR_W));
+resizer.addEventListener('keydown', (e) => {
+  const step = { ArrowLeft: -10, ArrowRight: 10 }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  setSidebarWidth(sidebarW + step);
+});
 
 for (const b of document.querySelectorAll('.mode')) b.addEventListener('click', () => showMode(b.dataset.mode));
 document.getElementById('collapse').addEventListener('click', () => setCollapsed(true));
 document.getElementById('expand').addEventListener('click', () => setCollapsed(false));
 
 showMode(remembered('sidebarMode', 'bots'));
+sidebarW = Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Number(remembered('sidebarWidth', SIDEBAR_W)) || SIDEBAR_W));
+document.documentElement.style.setProperty('--sidebar-w', `${sidebarW}px`);
+resizer.setAttribute('aria-valuenow', String(sidebarW));
 setCollapsed(remembered('sidebarCollapsed', '0') === '1');
 
 refresh();

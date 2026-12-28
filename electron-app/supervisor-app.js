@@ -893,9 +893,12 @@ function startDirectory() {
 // The bot stays its own process; only its UI is shown here. A bot that
 // crashes takes its panel with it, not the window.
 
-const SIDEBAR_W = 320;
+// Draggable between these (supervisor.js); keep the numbers in step with it.
+const SIDEBAR_W = 240;
+const SIDEBAR_MIN = 200;
+const SIDEBAR_MAX = 420;
 const RAIL_W = 56; // the collapsed sidebar
-// What the sidebar takes right now: SIDEBAR_W, or RAIL_W when collapsed. The
+// What the sidebar takes right now: its dragged width, or RAIL_W collapsed. The
 // window's page reports it (supervisor:layout) whenever it changes.
 let sidebarWidth = SIDEBAR_W;
 const PANEL_W = 380; // the bot window's column width (WINDOW_WIDTH in main.js)
@@ -1588,7 +1591,8 @@ function start() {
       return { ok: true };
     });
     ipcMain.handle('supervisor:layout', (_e, { sidebarWidth: w } = {}) => {
-      sidebarWidth = w === RAIL_W ? RAIL_W : SIDEBAR_W; // only the two widths the page has
+      sidebarWidth = w === RAIL_W ? RAIL_W
+        : Number.isFinite(w) ? Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Math.round(w))) : SIDEBAR_W;
       fitWindowWidth();
       layoutShell();
       return { ok: true };
