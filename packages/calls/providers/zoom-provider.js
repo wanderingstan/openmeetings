@@ -143,8 +143,13 @@ class ZoomProvider extends CallProvider {
   dismissModals() {
     const d = this.doc();
     let n = 0;
+    // The caption language dialog has a Cancel button too, and cancelling it
+    // leaves the bot deaf: answer it with Save, and never dismiss it below.
+    if (this._saveCaptionLanguage()) n++;
+    const lang = d.querySelector(ZOOM.captions.languageDialog);
     for (const dlg of d.querySelectorAll(ZOOM.modals.dialog)) {
       if (!isVisible(dlg)) continue;
+      if (lang && (dlg === lang || dlg.contains(lang) || lang.contains(dlg))) continue;
       for (const text of ZOOM.join.dismissTexts) {
         const b = findByText(dlg, 'button', text);
         if (b) { b.click(); n++; console.log('[zoom] dismissed modal via', JSON.stringify(text)); break; }
@@ -249,10 +254,10 @@ class ZoomProvider extends CallProvider {
   async leave() {
     const d = this.doc();
     const b = d.querySelector(ZOOM.leave.button);
-    if (!b) { console.warn('[zoom] leave button not found'); return false; }
+    if (!b) { console.warn('[zoom] leave button not found;', this._found()); return false; }
     b.click();
     const opt = await waitFor(() => findByText(d, ZOOM.leave.optionButton, ZOOM.leave.leaveText), 3000);
-    if (!opt) { console.warn('[zoom] "Leave Meeting" option not found'); return false; }
+    if (!opt) { console.warn('[zoom] "Leave Meeting" option not found;', this._found()); return false; }
     opt.click();
     console.log('[zoom] left meeting');
     return true;
@@ -266,26 +271,33 @@ class ZoomProvider extends CallProvider {
     const footer = d.querySelector(ZOOM.footer.bar);
     if (!footer) { console.warn('[zoom] [CC] not in meeting yet'); return false; }
     const c = ZOOM.captions;
+    if (this.captionsOn()) { console.log('[zoom] [CC] captions already on'); return true; }
     const moreBtn = footer.querySelector(c.moreButton);
-    if (moreBtn) {
-      // Current UI: a grid menu with the caption toggle as one item box.
-      if (!d.querySelector(c.moreMenu)) moreBtn.click();
-      const menu = await waitFor(() => d.querySelector(c.moreMenu), 3000);
-      if (!menu) { console.warn('[zoom] [CC] More menu did not open'); return false; }
-      const items = [...menu.querySelectorAll(c.moreItem)].map((b) => b.getAttribute('aria-label'));
-      console.log('[zoom] [CC] More menu items:', JSON.stringify(items));
-      const hide = menu.querySelector(c.hideCaptionsItem);
-      const show = menu.querySelector(c.showCaptionsItem);
-      if (show) show.click();
-      if (d.querySelector(c.moreMenu)) moreBtn.click(); // close it either way
-      if (hide && !show) { console.log('[zoom] [CC] captions already on'); return true; }
-      if (!show) { console.warn('[zoom] [CC] no "Show Captions" item in the More menu'); return false; }
-      const dlg = await waitFor(() => d.querySelector(c.languageDialog), 2000);
-      if (dlg) {
-        const save = findByText(dlg, 'button', c.languageSaveText);
-        if (save) { save.click(); console.log('[zoom] [CC] saved caption language'); }
+    const pinned = d.querySelector(c.footerShowButton);
+    if (pinned || moreBtn) {
+      if (pinned) {
+        pinned.click();
+      } else {
+        // A grid menu with the caption toggle as one item box.
+        if (!this._moreMenu()) moreBtn.click();
+        const menu = await waitFor(() => this._moreMenu(), 3000);
+        if (!menu) { console.warn('[zoom] [CC] More menu did not open;', this._found()); return false; }
+        const items = [...menu.querySelectorAll(c.moreItem)].map((b) => b.getAttribute('aria-label'));
+        console.log('[zoom] [CC] More menu items:', JSON.stringify(items));
+        const hide = menu.querySelector(c.hideCaptionsItem);
+        const show = menu.querySelector(c.showCaptionsItem);
+        if (show) show.click();
+        // Picking an item closes the menu by itself in the newer client, but not
+        // at once: clicking More straight away would open it again.
+        await delay(300);
+        if (this._moreMenu()) moreBtn.click();
+        if (hide && !show) { console.log('[zoom] [CC] captions already on'); return true; }
+        if (!show) { console.warn('[zoom] [CC] no "Show Captions" item in the More menu'); return false; }
       }
       console.log('[zoom] [CC] clicked "Show Captions"');
+      // First use in a meeting asks for a language, and captions start on Save.
+      const on = await waitFor(() => { this._saveCaptionLanguage(); return this.captionsOn(); }, 8000);
+      if (!on) { console.warn('[zoom] [CC] captions did not turn on after "Show Captions";', this._found()); return false; }
       await delay(1500);
       this.logTranscriptCandidates();
       await this.openFullTranscript();
@@ -314,6 +326,37 @@ class ZoomProvider extends CallProvider {
     }
     console.log('[zoom] [CC] captions enabled');
     return true;
+  }
+
+  // Are captions showing? The overlay box is mounted while they are; the newer
+  // client also flips its pinned footer button to "Hide Captions".
+  captionsOn() {
+    const d = this.doc();
+    return !!d.querySelector(ZOOM.captions.overlayBox) || !!d.querySelector(ZOOM.captions.footerHideButton);
+  }
+
+  _moreMenu() { return [...this.doc().querySelectorAll(ZOOM.captions.moreMenu)].find(isVisible) || null; }
+
+  // Accept the "Set the caption language" dialog as offered.
+  _saveCaptionLanguage() {
+    const dlg = this.doc().querySelector(ZOOM.captions.languageDialog);
+    const save = dlg && isVisible(dlg) && findByText(dlg, 'button', ZOOM.captions.languageSaveText);
+    if (!save) return false;
+    save.click();
+    console.log('[zoom] [CC] saved caption language');
+    return true;
+  }
+
+  // What the page does offer, for the log line when a control is missing: a
+  // redesign then shows itself in the first failing log.
+  _found() {
+    const d = this.doc();
+    const names = (sel) => [...d.querySelectorAll(sel)].filter(isVisible)
+      .map((b) => norm(b.getAttribute('aria-label') || b.textContent).slice(0, 50)).filter(Boolean);
+    const dialogs = [...d.querySelectorAll(ZOOM.modals.dialog)].filter(isVisible).map((e) => norm(e.textContent).slice(0, 80));
+    // Class names only: what is typed in an editor, or who is in the call, stays out.
+    const editors = [...d.querySelectorAll('[contenteditable="true"]')].map((e) => String(e.className).slice(0, 80));
+    return 'found: ' + JSON.stringify({ footer: names(ZOOM.footer.bar + ' button'), dialogs, editors });
   }
 
   // Recon aid while the transcript panel is unmapped: log every visible control
@@ -384,8 +427,11 @@ class ZoomProvider extends CallProvider {
   // Neither → 'unknown'.
   readOverlay() {
     const c = ZOOM.captions;
+    if (!this.overlayVisible()) return [];
+    const speakerRows = [...this.doc().querySelectorAll(c.speakerRow)];
+    if (speakerRows.length) return this._readSpeakerRows(speakerRows);
     const root = this.doc().querySelector(c.subtitle);
-    if (!root || !this.overlayVisible()) return [];
+    if (!root) return [];
     let names = null; // avatar map, built only if (1) fails
     const rows = [];
     let row = null;
@@ -412,6 +458,26 @@ class ZoomProvider extends CallProvider {
     return rows
       .filter((r) => r.text && r.text !== 'Captions are on')
       .map(({ key, speaker, text }) => ({ key, speaker, text }));
+  }
+
+  // The 2026-12-21 overlay: a named row per speaker, latest first. Returned
+  // oldest first, the order the tracker files new turns in. A faded row stays in
+  // the DOM, hidden, with its old words: skipping it is what ends the turn.
+  _readSpeakerRows(rowEls) {
+    const c = ZOOM.captions;
+    const rows = [];
+    for (const rowEl of rowEls) {
+      if (!isVisible(rowEl)) continue;
+      const items = [...rowEl.querySelectorAll(c.subtitleItem)];
+      const text = norm(items.map((el) => el.textContent).join(' '));
+      if (!text || text === 'Captions are on') continue;
+      const user = items.map(captionUser).find(Boolean);
+      const nameEl = rowEl.querySelector(c.speakerName);
+      const speaker = (user && user.displayName) || norm(nameEl && nameEl.textContent) || 'unknown';
+      const key = user && user.userId != null ? 'user:' + user.userId : 'name:' + speaker;
+      rows.push({ key, speaker, text });
+    }
+    return rows.reverse();
   }
 
   // Recon: the overlay DOM names nobody (img alt="" aria-hidden, no title or
@@ -473,9 +539,11 @@ class ZoomProvider extends CallProvider {
     const d = this.doc();
     if (d.querySelector(ZOOM.chat.editor)) return true;
     const t = d.querySelector(ZOOM.chat.toggle);
-    if (!t) { console.warn('[zoom] chat toggle not found'); return false; }
+    if (!t) { console.warn('[zoom] chat toggle not found, and no message box;', this._found()); return false; }
     t.click();
-    return !!(await waitFor(() => d.querySelector(ZOOM.chat.editor), 4000));
+    if (await waitFor(() => d.querySelector(ZOOM.chat.editor), 4000)) return true;
+    console.warn('[zoom] clicked the chat toggle but found no message box;', this._found());
+    return false;
   }
 
   // Visible messages only: the list is Virtuoso-virtualized. Sender renders on
@@ -497,7 +565,8 @@ class ZoomProvider extends CallProvider {
       if (!id || seen.has(id)) continue;
       const content = row.querySelector(ZOOM.chat.messageContent);
       const parsed = ZOOM.parseChatAria(content && content.getAttribute('aria-label'));
-      const text = norm(row.querySelector(ZOOM.chat.textBox)?.textContent) || (parsed && parsed.text) || '';
+      const lines = [...row.querySelectorAll(ZOOM.chat.textLine)];
+      const text = norm(lines.length ? lines.map((l) => l.textContent).join(' ') : row.querySelector(ZOOM.chat.textBox)?.textContent) || (parsed && parsed.text) || '';
       if (!text) continue;
       seen.add(id);
       const self = !!row.querySelector('.' + ZOOM.chat.selfModifier);
@@ -512,34 +581,68 @@ class ZoomProvider extends CallProvider {
     return this.scrapeChatMessages();
   }
 
+  // Make sure the next message goes to the whole meeting. In the newer client
+  // that means going back to the Everyone tab if a DM was left open.
+  async _addressEveryone() {
+    const d = this.doc();
+    const to = d.querySelector(ZOOM.chat.receiverButton);
+    if (to) {
+      if (lower(to.textContent).includes(ZOOM.chat.receiverEveryone.toLowerCase())) return true;
+      console.warn('[zoom] chat recipient is not the whole meeting:', JSON.stringify(norm(to.textContent)), '— not sending');
+      return false;
+    }
+    if (!d.querySelector(ZOOM.chat.conversationTabs)) return true; // no picker in this meeting
+    const selected = () => {
+      const tab = d.querySelector(ZOOM.chat.everyoneTab);
+      return !!tab && tab.getAttribute('aria-pressed') === 'true';
+    };
+    if (selected()) return true;
+    const tab = d.querySelector(ZOOM.chat.everyoneTab);
+    if (tab) tab.click();
+    if (tab && await waitFor(selected, 1500)) return true;
+    console.warn('[zoom] chat is not addressed to Everyone — not sending');
+    return false;
+  }
+
+  // The Lexical editor (2026-12-21) drops line breaks from insertText, joining the
+  // words on either side; a paste keeps them. False = not needed or not taken.
+  async _pasteLines(editor, text) {
+    if (!/\n/.test(text) || !editor.matches(ZOOM.chat.lexicalEditor)) return false;
+    const data = new DataTransfer();
+    data.setData('text/plain', text);
+    editor.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    return !!(await waitFor(() => norm(editor.textContent), 1000, 50));
+  }
+
   // Enter sends (no send button). Refuses to send unless the recipient is the
   // whole meeting, so a stale DM selection can't leak a message to one person.
   async sendChat(text) {
     if (!(await this._ensureChatOpen())) return false;
     const d = this.doc();
-    const to = d.querySelector(ZOOM.chat.receiverButton);
-    if (to && !lower(to.textContent).includes(ZOOM.chat.receiverEveryone.toLowerCase())) {
-      console.warn('[zoom] chat recipient is not the whole meeting:', JSON.stringify(norm(to.textContent)), '— not sending');
-      return false;
-    }
+    if (!(await this._addressEveryone())) return false;
     const editor = d.querySelector(ZOOM.chat.editor);
     editor.focus();
-    const ok = d.execCommand('insertText', false, text);
+    const ok = (await this._pasteLines(editor, text)) || d.execCommand('insertText', false, text);
     if (!ok) {
       editor.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: text, bubbles: true, cancelable: true }));
     }
+    // The send button enables a moment after the text lands.
     await delay(100);
-    const send = d.querySelector(ZOOM.chat.sendButton);
-    if (send && !send.disabled && !send.classList.contains(ZOOM.chat.sendDisabledClass)) {
+    const send = await waitFor(() => {
+      const b = d.querySelector(ZOOM.chat.sendButton);
+      return b && !b.disabled && !b.classList.contains(ZOOM.chat.sendDisabledClass) ? b : null;
+    }, 1000);
+    if (send) {
       send.click();
     } else {
       const enter = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
       editor.dispatchEvent(new KeyboardEvent('keydown', enter));
       editor.dispatchEvent(new KeyboardEvent('keyup', enter));
     }
-    await delay(200);
     // Confirm: the editor clears on a successful send.
-    return !norm(editor.textContent);
+    if (await waitFor(() => !norm(editor.textContent), 2000)) return true;
+    console.warn('[zoom] the chat message is still in the box after sending');
+    return false;
   }
 
   // --- Roster --------------------------------------------------------------
@@ -549,11 +652,15 @@ class ZoomProvider extends CallProvider {
   // know when we speak, and its TTS lights its own row.
   async openParticipants() {
     const d = this.doc();
-    if (d.querySelector(ZOOM.people.list)) return true;
+    // Rows count as open too: the list's own id has changed before.
+    const open = () => d.querySelector(ZOOM.people.list) || d.querySelector(ZOOM.people.item);
+    if (open()) return true;
     const b = d.querySelector(ZOOM.people.button);
-    if (!b) return false;
+    if (!b) { console.warn('[zoom] participants button not found;', this._found()); return false; }
     b.click();
-    return !!(await waitFor(() => d.querySelector(ZOOM.people.list), 3000));
+    if (await waitFor(open, 3000)) return true;
+    console.warn('[zoom] clicked Participants but found no list;', this._found());
+    return false;
   }
   getParticipants() {
     const out = [];
@@ -566,11 +673,13 @@ class ZoomProvider extends CallProvider {
     }
     return out;
   }
-  // Count from the people button's aria ("…list pane,3 particpants"); works
-  // with the pane closed, unlike getParticipants().
+  // Count from the people button: its aria ("…list pane,3 particpants"), or its
+  // text ("3Participants") when the pane is open. Unlike getParticipants(), it
+  // works with the pane closed.
   participantCount() {
-    const b = this.doc().querySelector(ZOOM.people.button);
-    const m = (b && b.getAttribute('aria-label') || '').match(ZOOM.people.buttonCountRe);
+    const d = this.doc();
+    const b = d.querySelector(ZOOM.people.button) || d.querySelector(ZOOM.people.countButton);
+    const m = b && ((b.getAttribute('aria-label') || '').match(ZOOM.people.buttonCountRe) || norm(b.textContent).match(ZOOM.people.buttonCountRe));
     return m ? Number(m[1]) : null;
   }
 

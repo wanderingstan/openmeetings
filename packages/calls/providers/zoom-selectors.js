@@ -24,6 +24,12 @@
 // accepting the visible window. (Meet/Slack code assumes full lists; Zoom
 // readers must not.)
 //
+// REDESIGN NOTE (2026-12-21, "zoomkit"). Zoom rolled out a restyled web client:
+// menus became zmkit popovers, the chat editor went from TipTap to Lexical, the
+// recipient dropdown became conversation tabs, and captions got one row per
+// speaker. Selectors below that name both layouts list the older one first;
+// keep both, since Zoom rolls these out gradually.
+//
 // TBD items are marked — they need a signed-out guest session or a multi-party
 // call to verify (see the checklist at the bottom).
 
@@ -109,11 +115,14 @@ const ZOOM = {
     // 2026-10-14) sees "open the participants list pane,[2] particpants".
     toggleLabelPrefix: 'open the manage participants list pane',
     button: 'button[aria-label^="open the manage participants list pane" i], button[aria-label^="open the participants list pane" i]',
+    // Either state. Once the pane is open the label reads "close the participants
+    // list pane" with no count, and the count is only in the text ("3Participants").
+    countButton: '#wc-footer button[aria-label*="participants list pane" i]',
     buttonCountRe: /(\d+)\]?\s*partic/i, // "…,3 particpants" (host) / "…,[2] particpants" (guest)
     pane: '#wc-container-right', // right side-panel host (participants/chat)
     header: '.participants-header__header', // text "Participants (N)"
     headerCountRe: /Participants\s*\((\d+)\)/i,
-    list: '#participants-ul', // aria-label "Participants list"
+    list: '#participants-ul, #participants-unified-list', // aria-label "Participants list"
     item: '.participants-li', // one per (visible) participant; id participants-list-<n>
     avatar: 'img.participants-item__avatar', // src matches the caption overlay's avatar
     displayName: '.participants-item__display-name',
@@ -169,13 +178,19 @@ const ZOOM = {
   chat: {
     toggle: 'button[aria-label="open the chat panel" i]',
     container: '.chat-container', // whole pane (inside #wc-container-right)
-    editor: 'div.tiptap.ProseMirror', // contenteditable compose box
+    // The contenteditable compose box: TipTap, then Lexical since 2026-12-21.
+    editor: 'div.tiptap.ProseMirror, .chat-rtf-box__editor-wrapper [contenteditable="true"]',
+    lexicalEditor: '[data-lexical-editor="true"]',
     // 2026-10-14 UI: a send button now exists, disabled (class) while empty.
     sendButton: 'button.chat-rtf-box__send',
     sendDisabledClass: 'chat-rtf-box__send--disabled',
     // Recipient picker — read it before sending to avoid DMing by accident.
     receiverButton: '.chat-receiver-list__receiver', // text e.g. "Meeting Group Chat"
     receiverEveryone: 'Meeting Group Chat',
+    // 2026-12-21: tabs instead ("Everyone", "New chat" for a DM). aria-pressed
+    // marks the one a message goes to.
+    conversationTabs: '.zoomkit-conversation-controls',
+    everyoneTab: '.zoomkit-conversation-controls__item[data-label="Everyone" i]',
     list: '.chat-container__chat-list', // Virtuoso-virtualized (visible rows only)
     // One message row; data-id is a stable per-message id ("3-{uuid}") — the
     // dedup key (Zoom analog of Slack's data-msg-ts / Meet's data-message-id).
@@ -192,6 +207,7 @@ const ZOOM = {
     messageContent: '.new-chat-message__container',
     messageAriaRe: /^(.+?) to (.+?), (\d{1,2}:\d{2}\s*[AP]M), ([\s\S]*)$/i,
     textBox: '.new-chat-message__text-box', // inner <p> holds the text
+    textLine: '.chat-rich-text__line', // 2026-12-21: one per line, no whitespace between
     selfModifier: 'new-chat-message__text-box--self', // own messages
   },
 
@@ -230,10 +246,16 @@ const ZOOM = {
     // 2026-10-14 UI (guest, verified): More opens a GRID of item boxes, with
     // "Show Captions" directly in it (no Captions submenu any more).
     moreButton: 'button.more-button__dropdown-toggle', // aria "More meeting control "
-    moreMenu: '.more-button__pop-menu.show',
+    // Open = visible. (It had a .show class until 2026-12-21; now it is mounted
+    // in a popover only while open.)
+    moreMenu: '.more-button__pop-menu',
     moreItem: 'button.more-button__item-box', // aria-label = item name
     showCaptionsItem: 'button.more-button__item-box[aria-label="Show Captions" i]',
     hideCaptionsItem: 'button.more-button__item-box[aria-label="Hide Captions" i]', // TBD verify
+    // 2026-12-21: once used, the toggle is also pinned to the footer, labelled
+    // with the action it takes ("Show Captions" / "Hide Captions").
+    footerShowButton: '#wc-footer button[aria-label="Show Captions" i]',
+    footerHideButton: '#wc-footer button[aria-label="Hide Captions" i]',
     // July 2026 UI (host): More → "Captions" submenu → "Show Captions". Kept as
     // a fallback in case hosts still get the submenu.
     moreButtonText: 'More',
@@ -249,6 +271,11 @@ const ZOOM = {
     // Verified 2026-10-14: each row is the speaker's avatar <img> then the text
     // span(s); no name. The img src equals that person's roster avatar src.
     subtitleAvatar: 'img',
+    // 2026-12-21: one row per speaker, each with the id above (so ids repeat),
+    // holding an avatar, the speaker's NAME, and the text one level down. The
+    // latest speaker comes first; a faded row stays mounted with display:none.
+    speakerRow: '.live-transcription-subtitle--speaker-row',
+    speakerName: '.live-transcription-subtitle__speaker-name',
     enabledToastText: 'You have turned on live transcription',
     // v1 caption source (Stan's decision on #318): the host-enabled "Full
     // transcript" side panel, read as a log like Slack's. All TBD until a call
@@ -299,7 +326,7 @@ const ZOOM = {
   leave: {
     button: 'button[aria-label="End" i], button[aria-label="Leave" i]',
     optionsContainer: '.leave-option-container',
-    optionButton: '.leave-meeting-options__btn', // by text, below:
+    optionButton: '.leave-meeting-options__btn, .leave-meeting-options__action', // by text, below:
     endForAllText: 'End Meeting for All', // host only
     leaveText: 'Leave Meeting',
     cancelButton: '.leave-option-container__cancel-btn',
