@@ -48,7 +48,7 @@ class ChatFeed {
     for (const m of messages || []) {
       if (m.id == null || this.seen.has(m.id)) continue;
       this.seen.add(m.id);
-      if (!this.isOwn(m)) this.onMessage({ id: m.id, sender: m.sender || '', text: m.text || '' });
+      if (!this.isOwn(m)) this.onMessage({ id: m.id, sender: m.sender || '', text: m.text || '', ...(m.private && { private: true }) });
     }
   }
 

@@ -173,7 +173,7 @@ class Call extends EventEmitter {
   _readChatQueued() {
     return this._queueChat(async () => {
       const list = (await this._inner.readChat()) || [];
-      return list.map(({ id, sender, text, self }) => ({ id, sender: sender || '', text: text || '', self: !!self }));
+      return list.map((m) => ({ id: m.id, sender: m.sender || '', text: m.text || '', self: !!m.self, ...(m.private && { private: true }) }));
     });
   }
 
@@ -182,7 +182,7 @@ class Call extends EventEmitter {
     const messages = await this._readChatQueued();
     // A read clears the platform's unread flag, so its news has to reach `chat`.
     this._feed.ingest(messages);
-    return messages.map(({ id, sender, text }) => ({ id, sender, text }));
+    return messages.map(({ self, ...m }) => m);
   }
 
   async _sendChat(text) {

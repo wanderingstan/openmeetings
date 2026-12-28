@@ -191,6 +191,15 @@ const ZOOM = {
     // marks the one a message goes to.
     conversationTabs: '.zoomkit-conversation-controls',
     everyoneTab: '.zoomkit-conversation-controls__item[data-label="Everyone" i]',
+    // A DM gets a tab of its own, named for the other person. It opens without
+    // being selected; a badge (and ", 1 unread messages" in the aria-label) is
+    // the only sign of it from the Everyone tab. Opening the tab clears both.
+    directTab: '.zoomkit-conversation-controls__item--recipient',
+    unreadBadge: '.zmkit-Badge-badge',
+    unreadRe: /\d+ unread/i,
+    // Who a message went to (messageAriaRe) when it went to the whole meeting.
+    // Anything else ("You", "Ada") is private.
+    toEveryoneRe: /^(everyone|meeting group chat)\b/i,
     list: '.chat-container__chat-list', // Virtuoso-virtualized (visible rows only)
     // One message row; data-id is a stable per-message id ("3-{uuid}") — the
     // dedup key (Zoom analog of Slack's data-msg-ts / Meet's data-message-id).

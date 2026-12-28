@@ -25,7 +25,8 @@ function startZoom(host) {
   // Unread tracking: the newest message from someone else that the agent hasn't
   // read yet. wait_for_speech surfaces chat-unread on lulls, which is how a bot
   // that can't hear (v1) finds out someone typed to it.
-  let lastReadChatId = null;
+  // DMs have their own tabs, so they're asked for separately.
+  const readChatIds = new Set();
   let lastChatUnread = false;
   function newestOtherChatId(messages) {
     for (let i = messages.length - 1; i >= 0; i--) if (!messages[i].self) return messages[i].id;
@@ -40,7 +41,7 @@ function startZoom(host) {
   const readChat = provider.readChat.bind(provider);
   provider.readChat = async () => {
     const messages = await readChat();
-    lastReadChatId = newestOtherChatId(messages);
+    for (const m of messages) readChatIds.add(m.id);
     setChatUnread(false);
     return messages;
   };
@@ -108,7 +109,7 @@ function startZoom(host) {
             const chatOk = await provider._ensureChatOpen();
             const d = provider.doc();
             console.log('[zoom] chat open →', chatOk, '| participants list still mounted:', !!d.querySelector(ZOOM.people.list));
-            lastReadChatId = newestOtherChatId(provider.scrapeChatMessages()); // history at join isn't "unread"
+            for (const m of provider.scrapeChatMessages()) readChatIds.add(m.id); // history at join isn't "unread"
           } catch (e) { console.warn('[zoom] open chat error:', e.message); }
           try { console.log('[zoom] enableCaptions →', await provider.enableCaptions()); } catch (e) { console.warn('[zoom] enableCaptions error:', e.message); }
         }, 2000);
@@ -150,8 +151,11 @@ function startZoom(host) {
         console.log('[zoom] participants:', pk);
       }
 
-      const newest = newestOtherChatId(provider.scrapeChatMessages());
-      if (newest && newest !== lastReadChatId) setChatUnread(true);
+      // Not while a DM tab is open: that's a read under way, not news.
+      if (!provider._directTabOpen()) {
+        const newest = newestOtherChatId(provider.scrapeChatMessages());
+        if ((newest && !readChatIds.has(newest)) || provider.hasUnreadDirect()) setChatUnread(true);
+      }
 
       // Hearing: the caption overlay, attributed by avatar (#318). captions-state
       // follows whether the overlay exists (Show Captions is on), checked after

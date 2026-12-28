@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { ZOOM } = require('../packages/calls/providers/zoom-selectors.js');
 const { ZoomProvider } = require('../packages/calls/providers/zoom-provider.js');
+const { CALL_EVENTS } = require('../packages/calls/core/call-provider.js');
 const { ZoomCaptionTracker } = require('../packages/calls/hearing/zoom-captions.js');
 
 // --- A small DOM: enough elements and CSS for the selectors above. -----------
@@ -244,6 +245,165 @@ test('several lines are pasted into the newer editor; one line, or the older edi
     assert.equal(await p._pasteLines(editor({ 'data-lexical-editor': 'true' }), 'one'), false);
     assert.equal(await p._pasteLines(editor({ class: 'tiptap ProseMirror' }), 'one\ntwo'), false);
   } finally { [globalThis.DataTransfer, globalThis.ClipboardEvent] = saved; }
+});
+
+// --- Direct messages -----------------------------------------------------------
+// Tabs that behave like Zoom's (live, 2026-12-28): a DM badges its own tab and
+// leaves Everyone selected; opening a tab clears its badge, and the list empties
+// for a moment before showing that conversation.
+const chatItem = ({ id, from, to = 'Everyone', text, self }) => h('div', { class: 'chat-item-container', 'data-id': id },
+  h('span', { class: 'chat-item__sender', 'data-name': from }, from),
+  h('div', { class: 'new-chat-message__container', 'aria-label': `${from} to ${to}, 09:22 AM, ${text}` },
+    h('div', { class: 'new-chat-message__text-box' + (self ? ' new-chat-message__text-box--self' : '') }, h('div', { class: 'chat-rich-text__line' }, text))));
+function dmPage({ renderMs = 30, stuckOn } = {}) {
+  const list = h('div', { class: 'chat-container__chat-list' });
+  const bar = h('div', { class: 'zoomkit-conversation-controls' });
+  const editor = h('div', { class: 'tiptap ProseMirror', contenteditable: 'true' });
+  const page = zoom(h('div', { id: 'wc-footer' }), bar, list, editor);
+  const chats = {}; const tabs = {}; const opened = [];
+  const state = { selected: 'Everyone', stuckOn };
+  const show = (items) => { list.kids = []; items.forEach((m) => list.add(chatItem(m))); };
+  const select = (name) => {
+    opened.push(name);
+    if (name === 'Everyone' && state.stuckOn) return;
+    state.selected = name;
+    for (const [n, t] of Object.entries(tabs)) t.attrs['aria-pressed'] = String(n === name);
+    tabs[name].kids = [];
+    if (name !== 'Everyone') tabs[name].attrs['aria-label'] = `${name} (Direct Message)`;
+    show([]);
+    if (!(state.blank && name !== 'Everyone')) setTimeout(() => { if (state.selected === name) show(chats[name]); }, renderMs);
+  };
+  const addTab = (name) => {
+    chats[name] = [];
+    tabs[name] = bar.add(h('button', { class: 'zoomkit-conversation-controls__item' + (name === 'Everyone' ? '' : ' zoomkit-conversation-controls__item--recipient'), 'data-label': name, 'aria-pressed': String(name === 'Everyone') }));
+    tabs[name].onclick = () => select(name);
+  };
+  addTab('Everyone');
+  const say = (tab, msg) => {
+    if (!tabs[tab]) addTab(tab);
+    chats[tab].push({ from: tab, ...msg });
+    if (state.selected === tab) { show(chats[tab]); return; }
+    tabs[tab].attrs['aria-label'] = `${tab} (Direct Message), 1 unread messages`;
+    tabs[tab].add(h('span', { class: 'zmkit-Badge-badge' }, '1'));
+  };
+  return { ...page, say, tabs, state, opened, editor };
+}
+const brief = (msgs) => msgs.map((m) => `${m.sender}${m.private ? ' (private)' : ''}: ${m.text}`);
+
+test('a DM is read from its own tab, marked private, and Everyone is selected again', async () => {
+  const z = dmPage();
+  z.say('Everyone', { id: '1', from: 'Ada', text: 'hello all' });
+  z.say('Ben', { id: '2', to: 'You', text: 'just for you' });
+  assert.equal(z.p.hasUnreadDirect(), true);
+  const { value } = await quiet(() => z.p.readChat());
+  assert.deepEqual(brief(value), ['Ada: hello all', 'Ben (private): just for you']);
+  assert.equal(z.state.selected, 'Everyone');
+  assert.equal(z.p.hasUnreadDirect(), false);
+  assert.deepEqual(brief(z.p.scrapeChatMessages()), ['Ada: hello all'], 'the list shows the meeting again');
+});
+
+test('a DM stays in later reads, in its place, without opening its tab again', async () => {
+  const z = dmPage();
+  z.say('Everyone', { id: '1', from: 'Ada', text: 'one' });
+  z.say('Ben', { id: '2', to: 'You', text: 'secret' });
+  await quiet(() => z.p.readChat());
+  z.say('Everyone', { id: '3', from: 'Ada', text: 'two' });
+  const before = z.opened.length;
+  const { value } = await quiet(() => z.p.readChat());
+  assert.deepEqual(brief(value), ['Ada: one', 'Ben (private): secret', 'Ada: two']);
+  assert.equal(z.opened.length, before);
+});
+
+test('DMs from several people are each read, with nothing said to everyone yet', async () => {
+  const z = dmPage();
+  z.say('Ben', { id: '1', to: 'You', text: 'from ben' });
+  z.say('Cy', { id: '2', to: 'You', text: 'from cy' });
+  const { value } = await quiet(() => z.p.readChat());
+  assert.deepEqual(brief(value), ['Ben (private): from ben', 'Cy (private): from cy']);
+  assert.equal(z.state.selected, 'Everyone');
+});
+
+test('a DM that does not render is still unread, and is read the next time', async () => {
+  const z = dmPage();
+  z.say('Ben', { id: '1', to: 'You', text: 'slow' });
+  z.state.blank = true;
+  const first = await quiet(() => z.p.readChat());
+  assert.deepEqual(first.value, []);
+  assert.equal(z.state.selected, 'Everyone');
+  assert.equal(z.p.hasUnreadDirect(), true);
+  z.state.blank = false;
+  assert.deepEqual(brief((await quiet(() => z.p.readChat())).value), ['Ben (private): slow']);
+  assert.equal(z.p.hasUnreadDirect(), false);
+});
+
+test('a send during a DM read waits, and goes to Everyone', async () => {
+  const z = dmPage();
+  z.say('Ben', { id: '1', to: 'You', text: 'psst' });
+  const sentTo = [];
+  z.root.execCommand = (_c, _u, text) => { z.editor.kids = [text]; return true; };
+  z.editor.focus = () => {};
+  const send = h('button', { class: 'chat-rtf-box__send' });
+  send.onclick = () => { sentTo.push(z.state.selected); z.editor.kids = []; };
+  z.root.add(send);
+  const { value } = await quiet(() => Promise.all([z.p.readChat(), z.p.sendChat('hi all')]));
+  assert.equal(value[1], true);
+  assert.deepEqual(sentTo, ['Everyone']);
+});
+
+test('a send is refused when Zoom will not leave the DM', async () => {
+  const z = dmPage({ stuckOn: true });
+  z.say('Ben', { id: '1', to: 'You', text: 'psst' });
+  z.root.execCommand = () => assert.fail('typed into a DM');
+  await quiet(() => z.p.readChat());
+  assert.equal(z.state.selected, 'Ben');
+  assert.equal((await quiet(() => z.p.sendChat('hi all'))).value, false);
+});
+
+test('the older layout lists DMs among the rest: the label tells them apart', () => {
+  const { p } = zoom(chatItem({ id: '1', from: 'Ada', text: 'all' }), chatItem({ id: '2', from: 'Ben', to: 'You', text: 'you' }),
+    chatItem({ id: '3', from: 'You', to: 'Meeting Group Chat', text: 'mine', self: true }), chatItem({ id: '4', from: 'You', to: 'Ben', text: 'to ben', self: true }));
+  assert.deepEqual(brief(p.scrapeChatMessages()), ['Ada: all', 'Ben (private): you', 'You: mine', 'You (private): to ben']);
+});
+
+test('the heartbeat reports a DM as unread, once, until it is read', async () => {
+  const names = ['document', 'window', 'location', 'setInterval'];
+  const saved = names.map((n) => Object.getOwnPropertyDescriptor(globalThis, n));
+  const set = (n, value) => Object.defineProperty(globalThis, n, { value, configurable: true, writable: true });
+  const ticks = [];
+  const realTimeout = globalThis.setTimeout;
+  try {
+    const z = dmPage();
+    set('document', { readyState: 'complete', querySelector: () => null, querySelectorAll: () => [] });
+    set('window', { addEventListener() {} });
+    set('location', { href: 'https://app.zoom.us/wc/123456789/join' });
+    set('setInterval', (fn, ms) => { if (ms === 1000) ticks.push(fn); return 0; });
+    globalThis.setTimeout = (fn, ms, ...a) => (ms === 2000 ? 0 : realTimeout(fn, ms, ...a)); // skip the join-time setup
+    const { startZoom } = require('../packages/calls/providers/zoom-session.js');
+    await quiet(async () => {
+      const provider = startZoom({ getBotName: async () => 'Bot' });
+      provider.doc = z.p.doc;
+      const unread = [];
+      provider.on(CALL_EVENTS.chatUnread, (e) => unread.push(e.unread));
+      const [tick] = ticks;
+      tick();
+      assert.deepEqual(unread, []);
+      z.say('Ben', { id: '1', to: 'You', text: 'psst' });
+      tick(); tick();
+      assert.deepEqual(unread, [true]);
+      const reading = provider.readChat();
+      const beat = async () => { for (let i = 0; i < 20; i++) { tick(); await new Promise((r) => realTimeout(r, 25)); } };
+      const [messages] = await Promise.all([reading, beat()]);
+      assert.deepEqual(brief(messages), ['Ben (private): psst']);
+      tick();
+      assert.deepEqual(unread, [true, false], 'a DM being read is not news again');
+      z.say('Ben', { id: '2', to: 'You', text: 'again' });
+      tick();
+      assert.deepEqual(unread, [true, false, true]);
+    });
+  } finally {
+    globalThis.setTimeout = realTimeout;
+    names.forEach((n, i) => (saved[i] ? Object.defineProperty(globalThis, n, saved[i]) : delete globalThis[n]));
+  }
 });
 
 // --- Roster and leave ----------------------------------------------------------
