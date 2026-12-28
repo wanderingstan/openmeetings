@@ -201,7 +201,7 @@ let _callVoices = null; // { roomId, namer }: kept while the call is the same ro
 function voiceLabelsForCall() {
   const roomId = localServer.roomId || null;
   if (_callVoices && roomId && _callVoices.roomId === roomId) return _callVoices.namer;
-  const { SpeakerEmbedEngine, THRESHOLD } = require('./speaker-embed.js');
+  const { SpeakerEmbedEngine, TRACKER, HANDOFF } = require('./speaker-embed.js');
   const { SpeakerTracker, voiceNamer } = require('@vibeconferencing/calls/hearing/speaker-tracker.js');
   if (!_speakerEngine) {
     _speakerEngine = new SpeakerEmbedEngine({
@@ -213,7 +213,8 @@ function voiceLabelsForCall() {
     () => { _speakerReady = true; },
     (err) => { _speakerReady = false; console.warn(ts(), '[voices] speaker model failed to load:', err.message); },
   );
-  const namer = voiceNamer(_speakerEngine, new SpeakerTracker({ threshold: THRESHOLD }), {
+  const namer = voiceNamer(_speakerEngine, new SpeakerTracker(TRACKER), {
+    handoff: HANDOFF,
     available: () => _speakerReady,
     onAssign: (r) => {
       if (r.isNew) console.log(ts(), `[voices] new voice ${r.name} (${(r.durationMs / 1000).toFixed(1)} s on ${r.stream})`);

@@ -45,3 +45,13 @@ test('page captions (no final flag) behave as before: open until the speaker tal
   ]);
   assert.deepEqual(s.heard, ['Stan James: Hello there']);
 });
+
+test('a final shorter than the live text wins (a handoff moved the rest to the next turn), but a page replay does not', () => {
+  const s = makeServer();
+  s.updateTurns([{ turnId: 1, speaker: 'Speaker 5', text: 'Wait, so this is Scribe? So this is Claude', final: false }]);
+  s.updateTurns([{ turnId: 1, speaker: 'Speaker 5', text: 'Wait, so this is Scribe?', final: true }]);
+  assert.deepEqual(s.heard, ['Speaker 5: Wait, so this is Scribe?']);
+  s.updateTurns([{ turnId: 2, speaker: 'Stan James', text: 'Hello there everyone' }]);
+  s.updateTurns([{ turnId: 2, speaker: 'Stan James', text: 'Hello there' }]);
+  assert.equal(open(s, 'Stan James').text, 'Hello there everyone');
+});

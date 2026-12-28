@@ -179,6 +179,37 @@ all fixed on this branch:
    a turn may open with the previous speaker's last words. It runs only while a
    segment is open; a handoff in the last 1.5 s of a segment isn't caught.
 
+## Live test with real people, 2026-12-23
+
+Three people around one laptop, on the signed v0.8.80. The conversation worked;
+the labels did not. It found 8 speakers (the cap), gave two people one label,
+and split turns 29 times. It also heard its own voice through the speakers.
+
+**Why:** 0.6 was tuned on clean synthetic voices. In a 73 s recording of the
+same room, 1.5 to 4 s stretches of one person were about 0.3 to 0.7 alike, and
+clearly different people 0.0 to 0.3. So one person kept becoming someone new.
+
+`scripts/voice-replay.mjs` replays recordings through the real hearing path and
+scores them. Share of speech under the right label, voices found (people):
+
+| Case | v0.8.80 | now |
+| --- | --- | --- |
+| The room recording | 36%, 7 (3) | 85%, 3 (3) |
+| 4 people, Mandarin | 71%, 7 (4) | 87%, 4 (4) |
+| 6 synthetic voices, clean | 97%, 6 (6) | 97%, 6 (6) |
+| 6 synthetic, simulated room | 97%, 6 (6) | 86%, 5 (6) |
+| Same kind of room, 0.3 s handoffs | 65%, 8 (6) | 83%, 7 (6) |
+
+Changes: match a voice at 0.42 and split a turn at 0.35; short or unsure turns
+no longer teach a voice; a turn like nobody known is "Someone", not the nearest
+voice; and words cut off by a split no longer stay in the earlier turn.
+
+**Read with care.** The settings were chosen on these same recordings. In the
+room recording one voice has about 90% of the speech, and its reference turns
+come from offline models, not from a person. It shows one person no longer
+becomes many. It does not show that similar voices are told apart, and the
+simulated room shows the cost: two of six voices merged.
+
 ## What's left, in order
 
 1. **Speaker changes inside a segment: better cuts.** The pause-based split
