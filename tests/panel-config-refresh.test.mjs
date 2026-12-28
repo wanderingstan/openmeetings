@@ -170,3 +170,13 @@ test('the preview renders realtime voices through OpenAI, not a TTSProvider', ()
   assert.match(body, /return \{ ok: false, error: 'no OpenAI key' \}/,
     'and stays quiet rather than throwing when there is no key');
 });
+
+test('Bot Settings has a per-bot "Tell voices apart" switch, loaded from and saved to voiceLabels (#839)', () => {
+  const src = readFileSync(new URL('../electron-app/renderer/panel.js', import.meta.url), 'utf8');
+  const page = readFileSync(new URL('../electron-app/renderer/panel.html', import.meta.url), 'utf8');
+  assert.match(page, /<input type="checkbox" id="voiceLabels" \/>/, 'present, and unchecked by default');
+  const load = src.slice(src.indexOf('function loadConfigIntoControls'));
+  assert.match(load.slice(0, load.indexOf('.then(')), /'voiceLabels'/);
+  assert.match(load, /voiceLabelsInput\.checked = !!result\?\.voiceLabels/);
+  assert.match(src, /voiceLabelsInput\?\.addEventListener\('change'[\s\S]{0,100}setConfig\('voiceLabels', voiceLabelsInput\.checked\)/);
+});

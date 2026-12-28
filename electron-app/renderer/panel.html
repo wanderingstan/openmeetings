@@ -395,6 +395,23 @@
         </select>
       </div>
 
+      <!-- Right under the language: both are about how the bot hears a call.
+           Says what it costs people on their own devices, because they lose
+           their real names, and that is not guessable from the label. -->
+      <div class="field">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+          <input type="checkbox" id="voiceLabels" />
+          <span>Tell voices apart <span class="helper-text">(experiment)</span></span>
+        </label>
+        <div style="font-size:11px;color:#5D5D66;margin-top:2px;line-height:1.4">
+          For several people sharing one microphone. The bot labels each voice
+          "Speaker 1", "Speaker 2" and so on, and will sometimes mix people up.
+          Leave it off when everyone joins from their own device: the bot would
+          stop seeing their names. Takes effect the next time the bot joins, and
+          the first call downloads about 75 MB. Voices are forgotten after each call.
+        </div>
+      </div>
+
       <div class="field">
         <label for="emojiSet">Emoji style</label>
         <select id="emojiSet">

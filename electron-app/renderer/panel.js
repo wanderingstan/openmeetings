@@ -189,6 +189,7 @@ const captionLanguageInput = document.getElementById('captionLanguage');
 const dangerousModeInput = document.getElementById('dangerousMode');
 const sessionPerCalendarInviteesInput = document.getElementById('sessionPerCalendarInvitees');
 const realtimeVoiceInput = document.getElementById('realtimeVoice');
+const voiceLabelsInput = document.getElementById('voiceLabels');
 const realtimeVoiceNameInput = document.getElementById('realtimeVoiceName');
 const realtimeVoiceNameField = document.getElementById('realtimeVoiceNameField');
 
@@ -2515,7 +2516,7 @@ function paintLanguageVoiceNote(v) {
 // bot in the wizard saw "Unnamed bot" in Settings and reasonably concluded the
 // save had failed, when it had worked (#190, #143).
 function loadConfigIntoControls() {
-  return api.invoke('get-config', ['botName', 'calendarIdentityEmail', 'websiteUrl', 'syncBaseUrl', 'ttsApiKey', 'ttsVoiceId', 'macosVoice', 'voiceboxProfileId', 'pollyVoice', 'pollyEngine', 'ttsProvider', 'claudeWorkDir', 'agentSession', 'sessionPerCalendarInvitees', 'claudeModel', 'emojiSet', 'captionLanguage', 'dangerousMode', 'ackShortMin', 'ackLongMin', 'ackShortPhrases', 'ackLongPhrases', 'lastMeetName', 'lastSlackName', 'realtimeVoice', 'realtimeVoiceName']).then((result) => {
+  return api.invoke('get-config', ['botName', 'calendarIdentityEmail', 'websiteUrl', 'syncBaseUrl', 'ttsApiKey', 'ttsVoiceId', 'macosVoice', 'voiceboxProfileId', 'pollyVoice', 'pollyEngine', 'ttsProvider', 'claudeWorkDir', 'agentSession', 'sessionPerCalendarInvitees', 'claudeModel', 'emojiSet', 'captionLanguage', 'dangerousMode', 'ackShortMin', 'ackLongMin', 'ackShortPhrases', 'ackLongPhrases', 'lastMeetName', 'lastSlackName', 'realtimeVoice', 'realtimeVoiceName', 'voiceLabels']).then((result) => {
   if (result?.botName) {
     botNameInput.value = result.botName;
     currentBotName = result.botName;
@@ -2602,6 +2603,7 @@ function loadConfigIntoControls() {
   }
   if (result?.dangerousMode) dangerousModeInput.checked = true;
   if (sessionPerCalendarInviteesInput) sessionPerCalendarInviteesInput.checked = !!result?.sessionPerCalendarInvitees;
+  if (voiceLabelsInput) voiceLabelsInput.checked = !!result?.voiceLabels;
   if (realtimeVoiceInput) realtimeVoiceInput.checked = !!result?.realtimeVoice;
   if (realtimeVoiceNameInput) realtimeVoiceNameInput.value = result?.realtimeVoiceName || 'cedar';
   paintRealtimeVoiceField();
@@ -4622,6 +4624,11 @@ if (captionLanguageInput) captionLanguageInput.addEventListener('change', () => 
   // set-config live-applies it: mid-call it takes effect now, otherwise on the
   // next join. See applyCaptionLanguagePref in main.
   setConfig('captionLanguage', captionLanguageInput.value);
+});
+
+// Tell voices apart (#839). Read when a call starts, so it applies from the next one.
+voiceLabelsInput?.addEventListener('change', () => {
+  setConfig('voiceLabels', voiceLabelsInput.checked);
 });
 
 if (emojiSetInput) emojiSetInput.addEventListener('change', async () => {
