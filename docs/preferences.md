@@ -94,6 +94,8 @@ When a human finishes speaking and the bot is thinking, it can optionally play a
 
 Tuning: ask the bot ("add 'sure thing' to your short acks") or `set_preference` directly.
 
+The default phrases are English. In a call in another language (`captionLanguage`) the bot uses short listening sounds ("Mhm.") instead, and no long acks. Phrases you set yourself are used as written.
+
 ### Bot identity
 
 | Key | Type | Default | Restart? | What |
@@ -104,6 +106,8 @@ Tuning: ask the bot ("add 'sure thing' to your short acks") or `set_preference` 
 ### Voice engine
 
 Which engine speaks is normally chosen for you: the hosted voice when signed in, ElevenLabs when a key is set, otherwise the OS voice. `set_voice` switches engine as a side effect of picking a voice, so prefer it to setting these by hand.
+
+The voice follows `captionLanguage`. If yours cannot speak the call's language, the bot uses one that can and yours returns with its own language; these settings are not changed. Picking a voice while the bot is in another language makes it your voice for that language. ElevenLabs voices speak many languages, so they are kept.
 
 | Key | Type | Default | What |
 |---|---|---|---|

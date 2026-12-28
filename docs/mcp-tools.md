@@ -73,7 +73,7 @@ Two different automation targets: the `*_share` tools manipulate the bot's own E
 | Tool | What |
 |---|---|
 | **`set_mode`** | Switch the bot's persistent behavior mode. `active` = responds freely on every pause (default). `passive` = silent until its name is mentioned. `silent` = listens and can act (whiteboard, tools) but never speaks. See [modes-and-states.md](modes-and-states.md). |
-| **`set_caption_language`** | Set the language the bot LISTENS in, by changing Meet's "Language of the meeting" caption setting. Not cosmetic: the bot hears the room by reading Meet's captions, so a mismatch means it hears nonsense and answers it rather than falling silent. Meet has no host-level control — each participant sets their own — so the bot sets its own. Takes a BCP-47 tag (`de-DE`, `es-ES`, `en-GB`); a bare `de` resolves to the first regional variant Meet lists. |
+| **`set_caption_language`** | Switch the bot to another language: Meet's "Language of the meeting" caption setting, which is what the bot hears through, and the voice it speaks with. Agents do this without asking when people speak another language or the captions read like garbled English. A voice that already speaks the language is kept; otherwise the bot uses one made for it (Amazon Polly when available, else the computer's own), and the user's voice returns with its language. Takes a BCP-47 tag (`de-DE`, `es-ES`, `en-GB`); a bare `de` resolves to the first regional variant Meet lists. |
 
 ## Preferences
 

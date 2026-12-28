@@ -1115,7 +1115,7 @@ server.tool(
 // next restart", and was silently ignored forever. Don't reintroduce a file
 // write here; add the key to preferences-schema.js instead.
 
-// Amazon Polly's English voices, from the app (which has the AWS SDK and
+// Amazon Polly's voices (English, and the bot's language), from the app (which has the AWS SDK and
 // would be the one speaking). [] when the machine has no AWS credentials.
 async function listPollyVoices() {
   try {
@@ -1125,13 +1125,34 @@ async function listPollyVoices() {
   } catch { return []; }
 }
 
+// macOS writes Mandarin zh_CN and Cantonese zh_HK where Meet writes cmn-Hans-CN
+// and yue-Hant-HK. Keep in step with languageBase in electron-app/language-voice.js.
+function sameLanguage(a, b) {
+  const base = (tag) => {
+    const parts = String(tag).toLowerCase().split(/[-_]/);
+    if (parts[0] === 'zh' && parts.includes('hk')) return 'yue';
+    return { cmn: 'zh', nb: 'no', nn: 'no', fil: 'tl', iw: 'he', in: 'id' }[parts[0]] || parts[0];
+  };
+  return base(a) === base(b);
+}
+
 async function getPrefs() {
+  return (await getPrefsAndVoice()).prefs;
+}
+
+// The preferences, plus the voice the app picked for the call's language
+// ({ tag, language, label, use }, or null). That one is not a preference: the
+// user's own choice stays in the preferences, to come back to.
+async function getPrefsAndVoice() {
   try {
     const resp = await vfetch(`${BASE_URL}/api/preferences`);
     const data = await resp.json();
-    if (!data?.success) return {};
-    return Object.fromEntries((data.preferences || []).map((p) => [p.key, p.value]));
-  } catch { return {}; }
+    if (!data?.success) return { prefs: {}, languageVoice: null };
+    return {
+      prefs: Object.fromEntries((data.preferences || []).map((p) => [p.key, p.value])),
+      languageVoice: data.languageVoice || null,
+    };
+  } catch { return { prefs: {}, languageVoice: null }; }
 }
 
 // One request for the whole set: the app validates every update before writing
@@ -1435,7 +1456,7 @@ server.tool(
     // the file, this reported whatever was last written there by the old
     // set_voice, which is a different profile's setting at best and a value the
     // app never used at worst.
-    const prefs = await getPrefs();
+    const { prefs, languageVoice } = await getPrefsAndVoice();
     const sections = [];
 
     // Current voice, derived from the active provider.
@@ -1444,7 +1465,10 @@ server.tool(
     const osLabel = process.platform === 'win32' ? 'Windows' : process.platform === 'darwin' ? 'macOS' : 'system';
     const usingSys = !usingVb && (prefs.ttsProvider === 'macos-say' || !isElevenLabsActive());
     const sysVoiceName = prefs.macosVoice || (process.platform === 'win32' ? 'the system default' : 'Daniel');
-    sections.push(`Current voice: ${usingPolly ? `Amazon Polly ${prefs.pollyVoice || 'Joanna'} (${prefs.pollyEngine || 'neural'})` : usingVb ? `Voicebox profile ${prefs.voiceboxProfileId}` : usingSys ? `${sysVoiceName} (built-in ${osLabel})` : 'ElevenLabs (see below)'}`);
+    const chosenVoice = `${usingPolly ? `Amazon Polly ${prefs.pollyVoice || 'Joanna'} (${prefs.pollyEngine || 'neural'})` : usingVb ? `Voicebox profile ${prefs.voiceboxProfileId}` : usingSys ? `${sysVoiceName} (built-in ${osLabel})` : 'ElevenLabs (see below)'}`;
+    sections.push(languageVoice?.use === 'auto'
+      ? `Current voice: ${languageVoice.label}, picked for ${languageVoice.language}. The user's own choice, ${chosenVoice}, returns with its language. set_voice now chooses the voice for ${languageVoice.language}.`
+      : `Current voice: ${chosenVoice}`);
 
     // Voicebox (local TTS) — listed first when the server is up (#340), matching
     // the settings picker's ordering.
@@ -1498,6 +1522,11 @@ server.tool(
         lines.push('★ HIGH QUALITY — Enhanced: ' + (enhanced.length ? enhanced.join(', ') : '(none installed)'));
         if (stdWhitelisted.length) lines.push(`Decent standard: ${stdWhitelisted.join(', ')}`);
         if (stdOther.length) lines.push(`Other (lower quality): ${stdOther.join(', ')}`);
+        // Most languages have only plain voices, so list those for the one in use.
+        if (languageVoice && !/^en\b/i.test(languageVoice.tag)) {
+          const own = sys.filter(v => v.tier === 2 && sameLanguage(v.locale, languageVoice.tag)).map(fmt);
+          if (own.length) lines.push(`${languageVoice.language}: ${own.join(', ')}`);
+        }
         lines.push('To use one, call set_voice with the EXACT name including any "(Premium)"/"(Enhanced)" suffix.');
       }
       sections.push(lines.join('\n'));
@@ -2742,11 +2771,18 @@ server.tool(
 
 // --- set_mode ---
 // --- set_caption_language ---
+// What the language change did to the voice, in a sentence.
+function voiceNote(voice) {
+  if (!voice?.tag) return '';
+  if (voice.use === 'none') return ` No ${voice.language} voice was found, so the voice is unchanged and will have an accent.`;
+  return ` Voice: ${voice.label}${voice.use === 'auto' ? `, picked for ${voice.language}` : ''}.`;
+}
+
 server.tool(
   "set_caption_language",
-  "Set the language the bot LISTENS in, by changing Meet's \"Language of the meeting\" caption setting. This is not cosmetic: the bot hears the room by reading Meet's captions, so if the meeting is in Spanish while this is English, Meet produces nonsense from correct speech and the bot answers the nonsense — it does not fall silent, it becomes confidently wrong. Call this as soon as you notice the room is speaking a language other than the current caption language, or when asked to work in another language. Meet has no host-level control for this (each participant sets their own), so the bot must set its own. Takes a few seconds: it walks Meet's Settings dialog.",
+  "Switch the bot to another language: what it LISTENS in (Meet's \"Language of the meeting\" caption setting) and the voice it speaks with, together. DO THIS WITHOUT ASKING as soon as people speak another language, and again when they switch back. The bot hears the room by reading Meet's captions, so while the setting is wrong, correct speech arrives as nonsense and you answer the nonsense. The sign to look for: captions that read like garbled English, with real words that make no sense together, or stray foreign words. That is usually another language being transcribed as English, so work out which one, switch, and carry on in it. Then speak that language yourself: the voice changes to one made for it, unless the user chose a voice that already speaks it, and their own voice returns with its language. Meet has no host-level control for this (each participant sets their own), so the bot must set its own. Takes a few seconds: it walks Meet's Settings dialog.",
   {
-    language: z.string().describe("BCP-47 tag as Meet spells it: 'es-ES', 'es-MX', 'en-GB', 'fr-FR', 'de-DE', 'ja-JP', 'pt-BR', 'cmn-Hans-CN'. A bare language ('es') resolves to the first regional variant Meet offers. Many are marked BETA in Meet's own list."),
+    language: z.string().describe("BCP-47 tag as Meet spells it: 'es-ES', 'es-MX', 'en-GB', 'fr-FR', 'de-DE', 'ja-JP', 'pt-BR', 'cmn-Hans-CN'. A bare language ('es') resolves to the first regional variant Meet offers. Norwegian is 'nb-NO'. A language Meet does not offer is an error and changes nothing. Many are marked BETA in Meet's own list."),
     room_id: z.string().optional().describe("Room/Meet code. Uses VIBECONF_ROOM_ID env var if not provided."),
   },
   async ({ language, room_id }) => {
@@ -2780,7 +2816,7 @@ server.tool(
       } catch (err) {
         saved = ` (Note: it's set for this call, but saving it as the bot's default failed: ${err.message})`;
       }
-      return { content: [{ type: "text", text: `Caption language set to ${result.language}${was}. The bot now hears the room in that language; earlier transcripts were captioned in the previous one.${saved}` }] };
+      return { content: [{ type: "text", text: `Caption language set to ${result.language}${was}. The bot now hears the room in that language; earlier transcripts were captioned in the previous one.${voiceNote(result.voice)} Speak that language from here on.${saved}` }] };
     }
     return { content: [{ type: "text", text: `Error: ${result?.error || data.error || "failed to set the caption language"}` }] };
   }

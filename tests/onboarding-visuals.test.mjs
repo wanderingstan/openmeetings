@@ -383,7 +383,7 @@ test('the language board is usable by someone with little English', () => {
 test('picking a language changes what the bot speaks, too', () => {
   const langStep = step('Language');
   assert.match(langStep, /switch to\s+speaking that language yourself/);
-  assert.match(langStep, /prefer a voice suited to it/, 'the voice step should follow the language');
+  assert.match(langStep, /The voice changes with it by\s+itself/, 'and the app changes the voice, so nobody has to');
 });
 
 test('the multilingual welcome is gated on ElevenLabs being available', () => {
