@@ -615,8 +615,8 @@ class ZoomProvider extends CallProvider {
     this._unreadTabs = this._unreadTabs || new Map();
     this._unreadTabs.set(tab.getAttribute('data-label'), 1);
   }
-  // Zoom closes the panel when a share stops (#1056), and then the count on the
-  // chat button is the only sign of a new message.
+  // Zoom closes the panel when someone else starts sharing (#1056), and then the
+  // count on the chat button is the only sign of a new message.
   hasUnreadBehindPanel() {
     const d = this.doc();
     const toggle = d.querySelector(ZOOM.chat.toggle);

@@ -369,7 +369,7 @@ test('a send is refused if a new DM is started while it is being written', async
   assert.equal(send.clicks, 0);
 });
 
-// The panel closes when a share stops; the button then counts what arrives.
+// The panel closes when someone else shares; the button then counts what arrives.
 function closePanel(z, label) {
   const parts = [z.tabs.Everyone.parent, z.root.querySelector(ZOOM.chat.list), z.editor];
   parts.forEach((el) => el.remove());
