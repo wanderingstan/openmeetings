@@ -340,7 +340,8 @@ Read and post in the platform's text chat.
 `action: read` returns the platform's text chat and clears the
 bot's unread count. `action: send` posts a message. On Meet the chat
 pane is opened for about a second to do either; speaker detection
-pauses and resumes on its own.
+pauses and resumes on its own. A message with `private: true` was
+sent to the bot alone (Zoom only); `send` always goes to everyone.
 
 Request body (`application/json`):
 

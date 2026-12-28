@@ -117,6 +117,18 @@ test('chat: history does not fire, new messages fire once, own messages never', 
   assert.deepEqual(got, [{ id: '1', sender: 'Ann', text: 'hi' }]);
 });
 
+test('chat: a private message says so, in a read and in the event', async () => {
+  const { inner, call } = makeCall();
+  const got = [];
+  call.on('chat', (m) => got.push(m));
+  await tick(5);
+  const dm = { id: '1', sender: 'Ann', text: 'psst', private: true };
+  inner.chat = [dm, { id: '2', sender: 'Ann', text: 'hi' }];
+  assert.deepEqual(await call.chat.read(), [dm, { id: '2', sender: 'Ann', text: 'hi' }]);
+  assert.deepEqual(got, [dm, { id: '2', sender: 'Ann', text: 'hi' }]);
+  await call.leave();
+});
+
 test('chat: no reads happen until someone listens', async () => {
   const { inner } = makeCall();
   inner.emit(CALL_EVENTS.chatUnread, { unread: true });

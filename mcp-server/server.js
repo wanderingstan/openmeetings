@@ -2981,7 +2981,7 @@ server.tool(
 // --- read_chat ---
 server.tool(
   "read_chat",
-  "Read the messages in the Google Meet text chat. Returns sender (best-effort) and text for each visible message. Use this when get_room_info reports unread chat, or when someone says they posted something in the chat. Note: reading chat briefly opens the chat pane (which closes the people pane), so speaker detection pauses for ~1 second while it reads, then resumes automatically.",
+  "Read the messages in the Google Meet text chat. Returns sender (best-effort) and text for each visible message. Use this when get_room_info reports unread chat, or when someone says they posted something in the chat. Direct messages to you (Zoom) are marked PRIVATE: do not repeat them to the call. Note: reading chat briefly opens the chat pane (which closes the people pane), so speaker detection pauses for ~1 second while it reads, then resumes automatically.",
   {
     room_id: z.string().optional().describe("Room/Meet code. Uses VIBECONF_ROOM_ID env var if not provided."),
   },
@@ -3002,7 +3002,12 @@ server.tool(
     if (messages.length === 0) {
       return { content: [{ type: "text", text: "Chat is empty." }] };
     }
-    const text = messages.map(m => `${m.sender ? m.sender + ': ' : ''}${m.text}`).join('\n');
+    const line = (m) => m.private
+      ? `[PRIVATE, only you can see this] ${m.sender ? m.sender + ': ' : ''}${m.text}`
+      : `${m.sender ? m.sender + ': ' : ''}${m.text}`;
+    const note = messages.some((m) => m.private && !m.self)
+      ? '\n\n(A PRIVATE message was sent to you alone. Do not repeat or reveal it to the call, aloud or in chat: send_chat and speak both reach everyone, and there is no private reply.)' : '';
+    const text = messages.map(line).join('\n') + note;
     return { content: [{ type: "text", text }] };
   }
 );

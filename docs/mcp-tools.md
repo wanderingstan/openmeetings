@@ -32,7 +32,7 @@ Call-scoped tools accept an optional `room_id` argument, falling back to `VIBECO
 
 | Tool | What |
 |---|---|
-| **`read_chat`** | Read Meet's text chat. Use when `get_room_info` reports unread chat, or when someone says "I posted X in chat". Briefly opens the chat pane (~1s); speaker detection pauses then resumes automatically. |
+| **`read_chat`** | Read Meet's text chat. Use when `get_room_info` reports unread chat, or when someone says "I posted X in chat". Briefly opens the chat pane (~1s); speaker detection pauses then resumes automatically. Zoom direct messages to the bot are included, marked PRIVATE. |
 | **`send_chat`** | Post a message into Meet's text chat. Good for things awkward to say aloud — links, code snippets, room URLs — or to respond in text when in silent mode. Same ~1s pane-flip caveat. |
 
 ## Whiteboard

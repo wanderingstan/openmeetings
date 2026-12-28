@@ -570,15 +570,117 @@ class ZoomProvider extends CallProvider {
       if (!text) continue;
       seen.add(id);
       const self = !!row.querySelector('.' + ZOOM.chat.selfModifier);
-      out.push({ id, sender: sender || (parsed && parsed.from) || 'unknown', senderId, text, self });
+      const msg = { id, sender: sender || (parsed && parsed.from) || 'unknown', senderId, text, self };
+      // Sent to one person, not the meeting. The older client lists these among
+      // the rest, so the message says so itself rather than the tab it's in.
+      if (parsed ? !ZOOM.chat.toEveryoneRe.test(parsed.to) : this._awayFromEveryone()) msg.private = true;
+      out.push(msg);
     }
     return out;
   }
 
-  async readChat() {
+  // One chat operation at a time. Reading DMs switches conversation, and a send
+  // that ran meanwhile would go to whoever's tab was open.
+  _chatTurn(fn) {
+    this._chatPending = (this._chatPending || 0) + 1;
+    const run = (this._chatTurns || Promise.resolve()).then(fn).finally(() => { this._chatPending--; });
+    this._chatTurns = run.catch(() => {});
+    return run;
+  }
+
+  chatBusy() { return this._chatPending > 0; }
+
+  _directTabs() { return [...this.doc().querySelectorAll(ZOOM.chat.directTab)]; }
+  // A DM is showing, or being written: a new one has no tab until its first
+  // message, only "New chat" selected, so Everyone not being selected counts too.
+  _awayFromEveryone() {
+    const everyone = this.doc().querySelector(ZOOM.chat.everyoneTab);
+    if (everyone && everyone.getAttribute('aria-pressed') !== 'true') return true;
+    return this._directTabs().some((t) => t.getAttribute('aria-pressed') === 'true');
+  }
+  _isUnread(tab) {
+    return !!tab.querySelector(ZOOM.chat.unreadBadge) || ZOOM.chat.unreadRe.test(tab.getAttribute('aria-label') || '');
+  }
+  // Tabs whose messages didn't render in time: opening one clears its badge, so
+  // they're remembered here (label -> tries) or the message would be lost.
+  _needsReading(tab) {
+    const tries = this._unreadTabs && this._unreadTabs.get(tab.getAttribute('data-label'));
+    return this._isUnread(tab) || (tries > 0 && tries < 3);
+  }
+  // Someone left a DM open in the bot's window: what arrives there gets no badge.
+  // Remember the tab before going back to Everyone if it holds anything unread.
+  _noteOpenDirect() {
+    const tab = this._directTabs().find((t) => t.getAttribute('aria-pressed') === 'true');
+    if (!tab || !this.scrapeChatMessages().some((m) => !m.self && !(this._direct && this._direct.has(m.id)))) return;
+    this._unreadTabs = this._unreadTabs || new Map();
+    this._unreadTabs.set(tab.getAttribute('data-label'), 1);
+  }
+  hasUnreadDirect() { return this._directTabs().some((t) => this._needsReading(t)); }
+
+  async readChat() { return this._chatTurn(() => this._readChat()); }
+  async _readChat() {
     if (!(await this._ensureChatOpen())) return [];
+    this._noteOpenDirect();
+    if (this._awayFromEveryone()) await this._addressEveryone();
     await delay(200);
-    return this.scrapeChatMessages();
+    const messages = this.scrapeChatMessages();
+    await this._readDirect(messages);
+    return this._withDirect(messages);
+  }
+
+  // Open each DM tab with something unread, keep what it holds, and go back to
+  // Everyone. Kept because a tab is only opened while it has a badge, but every
+  // read returns the whole chat.
+  async _readDirect(everyone) {
+    const tabs = this._directTabs().filter((t) => this._needsReading(t));
+    if (!tabs.length) return;
+    this._direct = this._direct || new Map();
+    this._unreadTabs = this._unreadTabs || new Map();
+    const after = everyone.length ? everyone[everyone.length - 1].id : null;
+    let previous = new Set(everyone.map((m) => m.id)); // what the list shows until it re-renders
+    try {
+      for (const tab of tabs) {
+        const label = tab.getAttribute('data-label');
+        tab.click();
+        let last = '';
+        const ready = await waitFor(() => {
+          if (tab.getAttribute('aria-pressed') !== 'true') return false;
+          const ids = this.scrapeChatMessages().map((m) => m.id);
+          const key = ids.join();
+          const settled = ids.length > 0 && !ids.some((id) => previous.has(id)) && key === last;
+          last = key;
+          return settled;
+        }, 2000, 100);
+        if (!ready) {
+          this._unreadTabs.set(label, (this._unreadTabs.get(label) || 0) + 1);
+          console.warn('[zoom] a direct message did not show after opening its tab; will try again');
+          continue;
+        }
+        this._unreadTabs.delete(label);
+        const direct = this.scrapeChatMessages();
+        for (const m of direct) if (!this._direct.has(m.id)) this._direct.set(m.id, { after, msg: { ...m, private: true } });
+        previous = new Set(direct.map((m) => m.id));
+      }
+    } finally {
+      if (await this._addressEveryone()) {
+        // Wait for the meeting's chat to be back on screen: not the DM, nor the
+        // blank list between the two.
+        await waitFor(() => {
+          const shown = this.scrapeChatMessages();
+          return (shown.length > 0 || !everyone.length) && !shown.some((m) => previous.has(m.id));
+        }, 1500, 50);
+      }
+    }
+  }
+
+  // DMs go where they were first read: after the newest message at the time.
+  _withDirect(everyone) {
+    if (!this._direct || !this._direct.size) return everyone;
+    const kept = [...this._direct.values()];
+    const shown = new Set(everyone.map((m) => m.id));
+    const out = kept.filter((k) => !shown.has(k.after)).map((k) => k.msg);
+    for (const m of everyone) out.push(m, ...kept.filter((k) => k.after === m.id).map((k) => k.msg));
+    return out;
   }
 
   // Make sure the next message goes to the whole meeting. In the newer client
@@ -616,9 +718,11 @@ class ZoomProvider extends CallProvider {
 
   // Enter sends (no send button). Refuses to send unless the recipient is the
   // whole meeting, so a stale DM selection can't leak a message to one person.
-  async sendChat(text) {
+  async sendChat(text) { return this._chatTurn(() => this._sendChat(text)); }
+  async _sendChat(text) {
     if (!(await this._ensureChatOpen())) return false;
     const d = this.doc();
+    this._noteOpenDirect();
     if (!(await this._addressEveryone())) return false;
     const editor = d.querySelector(ZOOM.chat.editor);
     editor.focus();
@@ -632,6 +736,10 @@ class ZoomProvider extends CallProvider {
       const b = d.querySelector(ZOOM.chat.sendButton);
       return b && !b.disabled && !b.classList.contains(ZOOM.chat.sendDisabledClass) ? b : null;
     }, 1000);
+    if (this._awayFromEveryone()) {
+      console.warn('[zoom] a direct message was opened while writing to Everyone — not sending');
+      return false;
+    }
     if (send) {
       send.click();
     } else {

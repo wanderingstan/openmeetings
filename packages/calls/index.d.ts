@@ -22,7 +22,16 @@ export interface Caption {
   final: boolean;
 }
 export interface Participant { name: string; speaking: boolean; isSelf: boolean; }
-export interface ChatMessage { id: string; sender: string; text: string; }
+export interface ChatMessage {
+  id: string;
+  sender: string;
+  text: string;
+  /**
+   * Sent to the bot alone, not the whole call: don't repeat it there. chat.send()
+   * always goes to everyone. Only Zoom reports these.
+   */
+  private?: true;
+}
 
 export interface Playback {
   /** Resolves when the clip ends or is cancelled. */
