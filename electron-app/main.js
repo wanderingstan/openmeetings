@@ -1841,15 +1841,21 @@ function finishCall() {
 // first finishes, so the automatic paths also hold this while one is running.
 // (An explicit set_caption_language is not gated by it — the agent asked.)
 let _captionLanguageInFlight = false;
+// { room, language } of a saved language Meet turned out not to offer. Retrying
+// it on every captions-ready would only keep opening the Settings dialog over
+// the captions, so it is given up on for that call.
+let _captionLanguageNotOffered = null;
 
 function applyCaptionLanguagePref() {
   const want = String(store?.get('captionLanguage') || '').trim();
   if (!want) return;                                     // unset = leave Meet alone
   const room = localServer.roomId;
   if (!room || _captionLanguageInFlight || captionLanguageAlreadyApplied(room, want)) return;
+  if (_captionLanguageNotOffered?.room === room && _captionLanguageNotOffered.language === want) return;
   _captionLanguageInFlight = true;
   localServer.onSetCaptionLanguage({ language: want })
     .then((r) => {
+      if (r?.noMatch) _captionLanguageNotOffered = { room, language: want };
       if (r && r.ok) console.log('[electron] Caption language applied on join:', r.language);
       // A failure needs no un-latching: onSetCaptionLanguage only records the
       // language when it actually succeeded, so the next captions-ready retries.
