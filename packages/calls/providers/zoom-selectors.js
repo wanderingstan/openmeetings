@@ -176,7 +176,9 @@ const ZOOM = {
   //     code:'Enter', keyCode:13, which:13, bubbles:true, cancelable:true}));
   // -------------------------------------------------------------------------
   chat: {
-    toggle: 'button[aria-label="open the chat panel" i]',
+    // Matched by its start: with messages waiting behind a closed panel it reads
+    // "open the chat panel 2 unread messages" (#1056).
+    toggle: 'button[aria-label^="open the chat panel" i]',
     container: '.chat-container', // whole pane (inside #wc-container-right)
     // The contenteditable compose box: TipTap, then Lexical since 2026-12-21.
     editor: 'div.tiptap.ProseMirror, .chat-rtf-box__editor-wrapper [contenteditable="true"]',
