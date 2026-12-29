@@ -34,6 +34,7 @@ import { formatCallClock } from './call-time.js';
 import { parseMeetRoomId } from "./meet-room.js";
 import { describeNoCall } from "./detected-calls.js";
 import { callRoster, inTheCallLine, callSummary } from "./participants.js";
+import { formatPreferences, shortValue } from "./format-preferences.js";
 import { resolvePortBase, portLayout } from "./port-layout.js";
 import { findLocalImages, rewriteLocalImages } from "./whiteboard-images.js";
 import { TOOL_ANNOTATIONS } from "./tool-annotations.js";
@@ -3092,27 +3093,18 @@ server.tool(
 // --- list_preferences ---
 server.tool(
   "list_preferences",
-  "List the bot's user-modifiable preferences (ack thresholds, ack phrase pools, voice, etc.) with their current values, defaults, types, and descriptions. Call this when the user asks to change a setting and you want to see what's available, or when answering 'what can I tweak about how you behave?'. Note: secrets (API keys, auth) are not exposed.",
-  {},
-  async () => {
+  "List the bot's user-modifiable preferences (ack thresholds, ack phrase pools, voice, etc.) with their current values, defaults, types, and descriptions. Call this when the user asks to change a setting and you want to see what's available, or when answering 'what can I tweak about how you behave?'. Long descriptions are cut short in the full list: pass `keys` to read those settings in full. Note: secrets (API keys, auth) are not exposed.",
+  {
+    keys: z.array(z.string()).optional().describe("Only these settings, with their full descriptions, e.g. ['captionLanguage']. Omit for the whole list."),
+  },
+  async ({ keys = [] } = {}) => {
     try {
       const resp = await vfetch(`${BASE_URL}/api/preferences`);
       const data = await resp.json();
       if (!data?.success) {
         return { content: [{ type: "text", text: `Error: ${data?.error || 'Could not fetch preferences'}` }] };
       }
-      const lines = data.preferences.map(p => {
-        const valueStr = JSON.stringify(p.value);
-        const defaultStr = p.isDefault ? ' (default)' : ` (default: ${JSON.stringify(p.default)})`;
-        const constraints = [];
-        if (p.min != null) constraints.push(`min ${p.min}`);
-        if (p.max != null) constraints.push(`max ${p.max}`);
-        if (p.minItems != null) constraints.push(`minItems ${p.minItems}`);
-        if (p.requiresRestart) constraints.push('requires restart');
-        const constraintStr = constraints.length ? ` [${constraints.join(', ')}]` : '';
-        return `- ${p.key} (${p.type}${constraintStr}): ${valueStr}${defaultStr}\n  ${p.description}`;
-      });
-      return { content: [{ type: "text", text: `Preferences:\n\n${lines.join('\n\n')}` }] };
+      return { content: [{ type: "text", text: formatPreferences(data.preferences, keys) }] };
     } catch (err) {
       return { content: [{ type: "text", text: `Error: ${err.message}` }] };
     }
@@ -3142,7 +3134,7 @@ server.tool(
       // #430: "applied immediately" was actively misleading for a setting that
       // needs a companion value. Say when the change is stored but inert.
       const warn = data.warning ? `\n\n⚠️  ${data.warning}` : '';
-      return { content: [{ type: "text", text: `Set '${data.key}' to ${JSON.stringify(data.value)}.${restartNote}${warn}` }] };
+      return { content: [{ type: "text", text: `Set '${data.key}' to ${shortValue(data.value)}.${restartNote}${warn}` }] };
     } catch (err) {
       return { content: [{ type: "text", text: `Error: ${err.message}` }] };
     }
