@@ -111,6 +111,7 @@ const { isInCall, isFinished, isCallComplete } = require('@vibeconferencing/call
 let adoptSessionAsBot = null;
 const { SHARE_SIZE, resolveShareSize, shareWindowPosition, keyEventsFor, clickEventsFor } = require('@vibeconferencing/calls/core/share-surface.js');
 const { installShareKeepalive } = require('./share-keepalive.js');
+const { shareRequestAllowed } = require('./share-address-guard.js');
 const { readFitScriptFor: boardFitReaderFor, FIT_VERSION_SCRIPT: BOARD_FIT_VERSION_SCRIPT } = require('./board-fit.js');
 const { CallRecordingSession } = require('@vibeconferencing/calls/recording/call-recorder.js');
 const { createCallRecordingWindow, createShareCaptureWindow, stopFrameCaptureWindow, sendFrameCaptureCrop } = require('@vibeconferencing/calls/hosts/electron/call-recording-window.js');
@@ -5213,7 +5214,13 @@ function installShareNetworkListeners() {
   const pending = new Map(); // request id -> { method, url, startedAt }
   sess.webRequest.onBeforeRequest((details, callback) => {
     pending.set(details.id, { method: details.method, url: details.url, startedAt: Date.now() });
-    callback({});
+    if (!SHARE_SIGNED_OUT) return callback({});
+    // Hosted bot: strangers pick the page, so it stays on the public web. Fires
+    // again for each redirect, which is the case nothing earlier can catch.
+    shareRequestAllowed(details.url, { ownPort: localServer?.port }).then((ok) => {
+      if (!ok) console.warn('[share] refused a request to a private address:', details.resourceType);
+      callback({ cancel: !ok });
+    }, () => callback({ cancel: true }));
   });
   sess.webRequest.onCompleted((details) => {
     const wcId = details.webContentsId;
