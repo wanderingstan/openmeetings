@@ -147,9 +147,12 @@ function isPollyCredentialError(err) {
 
 class TTSProvider {
   constructor(config = {}) {
-    this.provider = config.provider || 'auto'; // 'auto' picks elevenlabs if key set, else the OS voice
+    this.provider = config.provider || 'auto'; // see _resolveProvider
     this.apiKey = config.apiKey || '';
-    this.voiceId = config.voiceId || 'CwhRBWXzGAHq8TQ4Fs17'; // "Roger" (premade, free tier)
+    // No default ElevenLabs voice (#1061): ElevenLabs retires all its premade
+    // voices on 2026-12-31, and any other needs a paid plan or an account that
+    // has it. '' means nobody picked one, so another provider speaks.
+    this.voiceId = config.voiceId || '';
     this.modelId = config.modelId || 'eleven_flash_v2_5'; // fast model (~75ms, 0.5 credits/char)
     // The OS's built-in voice name: a `say` voice on macOS, a SAPI voice on
     // Windows (#18). One key for both — the config/IPC name stayed `macosVoice`
@@ -263,7 +266,7 @@ class TTSProvider {
   updateConfig(config) {
     if (config.provider) this.provider = config.provider;
     if ('apiKey' in config) this.apiKey = config.apiKey || '';
-    if (config.voiceId) this.voiceId = config.voiceId;
+    if ('voiceId' in config) this.voiceId = config.voiceId || ''; // '' = no ElevenLabs voice picked
     if (config.modelId) this.modelId = config.modelId;
     if (config.macosVoice) this.macosVoice = config.macosVoice;
     if ('language' in config) this.language = config.language || '';
@@ -334,10 +337,12 @@ class TTSProvider {
   }
 
   _resolveProvider() {
-    if (this.provider !== 'auto') return this.provider;
-    // Auto: ElevenLabs if a key is set, else the free hosted Amazon voice when
-    // the signed-in account has allowance left, else the OS's built-in voice.
-    if (this.apiKey) return 'elevenlabs';
+    // 'elevenlabs' with no voice picked has nothing to speak with: treat as auto.
+    if (this.provider !== 'auto' && !(this.provider === 'elevenlabs' && !this.voiceId)) return this.provider;
+    // Auto: an ElevenLabs voice if one was picked (a key alone is not a
+    // choice), else the hosted Amazon voice (Stephen) when the signed-in
+    // account has allowance left, else the OS's built-in voice.
+    if (this.apiKey && this.voiceId) return 'elevenlabs';
     if (this.hostedPolly && this.pollyRelay) return 'polly';
     if (typeof require !== 'undefined' || typeof process !== 'undefined') return 'macos-say';
     throw new Error('No TTS provider available. Set an ElevenLabs API key or run on macOS/Windows.');

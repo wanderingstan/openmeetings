@@ -2559,7 +2559,7 @@ function loadConfigIntoControls() {
     if (f) f.style.display = '';
   }
   // #340: one unified picker merging macOS + ElevenLabs + Voicebox. Pre-selects
-  // from the saved provider/voice; defaults to Daniel (tts.js's real default).
+  // from the saved provider/voice; else shows the default that will really speak.
   populateUnifiedVoices(result).then(() => refreshHostedAbout()).catch(() => {});
   api.invoke('get-language-voice').then(paintLanguageVoiceNote).catch(() => {});
   if (result?.claudeWorkDir) claudeWorkDirInput.value = result.claudeWorkDir;
@@ -4335,13 +4335,17 @@ async function populateUnifiedVoices(config) {
     const vb = config.voiceboxProfileId || '';
     const elId = config.ttsVoiceId || '';
     const mac = config.macosVoice || 'Daniel';
-    if (provider === 'polly') selectedValue = 'polly:' + (config.pollyVoice || 'Joanna') + ':' + (config.pollyEngine || 'neural');
+    if (provider === 'polly') selectedValue = 'polly:' + (config.pollyVoice || 'Stephen') + ':' + (config.pollyEngine || 'generative');
     else if (provider === 'voicebox' && vb) selectedValue = 'vb:' + vb;
     else if (provider === 'elevenlabs' && elId) selectedValue = 'el:' + elId;
     else if (provider === 'macos-say') selectedValue = 'mac:' + mac;
     else if (vb) selectedValue = 'vb:' + vb;                 // no explicit provider — infer
     else if (elId && apiKey) selectedValue = 'el:' + elId;
-    else selectedValue = 'mac:' + mac;
+    else {
+      // Nothing picked: show the default that will really speak.
+      const status = await api.invoke('get-voice-status').catch(() => null);
+      selectedValue = status?.provider === 'polly' ? 'polly:Stephen:generative' : 'mac:' + mac;
+    }
   }
 
   sel.innerHTML = '';
@@ -4413,8 +4417,15 @@ async function previewVoiceSample(opts) {
 // panel, not app-settings) because it's the one window that's always open,
 // so a gift auto-accepted at launch — before anyone opened Settings — still
 // gets announced.
+// The default voice can change under the picker: hosted voices arrive just
+// after launch or sign-in, and go when the allowance runs out. Only matters
+// while nothing is picked; a picked voice stays selected.
+api.on('voice-status-changed', async () => {
+  const cfg = await api.invoke('get-config', ['ttsProvider', 'ttsVoiceId', 'ttsApiKey', 'macosVoice', 'voiceboxProfileId', 'pollyVoice', 'pollyEngine']).catch(() => null);
+  if (cfg) populateUnifiedVoices(cfg).then(() => refreshHostedAbout()).catch(() => {});
+});
 api.on('elevenlabs-key-validated', ({ message }) => {
-  previewVoiceSample({ provider: 'elevenlabs', text: message });
+  previewVoiceSample({ text: message }); // in the bot's default voice: none is picked yet
 });
 
 // #394: mid-call, don't play the audition over the human's speakers — they're

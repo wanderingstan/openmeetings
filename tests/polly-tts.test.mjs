@@ -167,7 +167,7 @@ function clientWithCreds(ok, bytes = [1]) {
 }
 const HOSTED = { voices: [{ Id: 'Stephen', Name: 'Stephen', Gender: 'Male', LanguageCode: 'en-US', SupportedEngines: ['generative', 'neural'] }], spentMicros: 0, limitMicros: 5e6 };
 
-test('auto provider: ElevenLabs key first, then hosted Polly when the account has it, else the built-in voice', () => {
+test('auto provider: a picked ElevenLabs voice, then hosted Polly when the account has it, else the built-in voice', () => {
   const tts = new TTSProvider();
   assert.equal(tts._resolveProvider(), 'macos-say');
   tts.pollyRelay = fakeRelay();
@@ -175,7 +175,26 @@ test('auto provider: ElevenLabs key first, then hosted Polly when the account ha
   tts.hostedPolly = HOSTED;
   assert.equal(tts._resolveProvider(), 'polly');
   tts.updateConfig({ apiKey: 'sk_test' });
+  assert.equal(tts._resolveProvider(), 'polly', 'a key with no voice picked keeps the hosted default');
+  tts.updateConfig({ voiceId: 'abc' });
   assert.equal(tts._resolveProvider(), 'elevenlabs');
+});
+
+test('no default ElevenLabs voice: with none picked, Stephen speaks, and ElevenLabs is never asked (#1061)', async () => {
+  const tts = new TTSProvider({ provider: 'elevenlabs', apiKey: 'sk_test', pollySource: 'hosted' });
+  assert.equal(tts.voiceId, '');
+  assert.equal(tts._resolveProvider(), 'macos-say', 'signed out: the built-in voice');
+  tts.pollyRelay = fakeRelay(); tts.hostedPolly = HOSTED;
+  tts._elevenlabs = async () => { throw new Error('ElevenLabs was asked'); };
+  await tts.synthesize('Which voice is this?');
+  assert.deepEqual(tts.pollyRelay.sent, [{ text: 'Which voice is this?', voice: 'Stephen', engine: 'generative' }]);
+  // Picking one, then clearing it, goes back to the default.
+  tts.updateConfig({ voiceId: 'abc' });
+  assert.equal(tts._resolveProvider(), 'elevenlabs');
+  tts.updateConfig({ apiKey: 'sk_other' });
+  assert.equal(tts.voiceId, 'abc', 'an unrelated change leaves it alone');
+  tts.updateConfig({ voiceId: '' });
+  assert.equal(tts._resolveProvider(), 'polly');
 });
 
 test('pollyMode: own AWS sign-in wins in auto; hosted when there is none', async () => {

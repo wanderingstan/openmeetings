@@ -135,6 +135,17 @@ test('an ElevenLabs voice is kept: it speaks the language already', async () => 
   assert.equal(yue.voice.pollyVoice, 'Hiujin', 'except where ElevenLabs lacks the language');
 });
 
+test('an ElevenLabs key with no voice picked is planned as the hosted Polly default (#1061)', async () => {
+  const c = withPolly({ hasElevenLabsKey: true, hasHostedPolly: true });
+  const en = await planVoice({ tag: 'en-US', voice: {}, ctx: c });
+  assert.equal(en.use, 'own');
+  assert.match(en.label, /^Stephen \(Amazon Polly/);
+  const de = await planVoice({ tag: 'de-DE', voice: { ttsProvider: 'elevenlabs' }, ctx: c });
+  assert.equal(de.voice.pollyVoice, 'Daniel');
+  const env = await planVoice({ tag: 'de-DE', voice: {}, ctx: { ...c, elevenLabsVoiceOverride: 'abc' } });
+  assert.equal(env.label, 'your ElevenLabs voice');
+});
+
 test('someone on a built-in voice stays on this computer, and Polly is not even asked', async () => {
   let asked = 0;
   const c = ctx({ loadPolly: async () => { asked += 1; return { raw: POLLY, hosted: false }; } });

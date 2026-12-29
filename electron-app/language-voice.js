@@ -83,11 +83,12 @@ const snapshotVoice = (get) => Object.fromEntries(VOICE_KEYS.map((k) => [k, get(
 
 // The engine a set of voice preferences really speaks through (mirrors
 // tts.js _resolveProvider).
-function providerOf(voice, { hasElevenLabsKey, hasHostedPolly } = {}) {
-  const p = voice.ttsProvider;
+function providerOf(voice, { hasElevenLabsKey, hasHostedPolly, elevenLabsVoiceOverride } = {}) {
+  const elevenVoice = elevenLabsVoiceOverride || voice.ttsVoiceId;
+  const p = voice.ttsProvider === 'elevenlabs' && !elevenVoice ? 'auto' : voice.ttsProvider;
   if (p === 'system') return 'macos-say';
   if (p && p !== 'auto') return p;
-  return hasElevenLabsKey ? 'elevenlabs' : hasHostedPolly ? 'polly' : 'macos-say';
+  return hasElevenLabsKey && elevenVoice ? 'elevenlabs' : hasHostedPolly ? 'polly' : 'macos-say';
 }
 
 const findSystemVoice = (voices, name) => (voices || []).find((v) => v.name === name)
@@ -182,7 +183,7 @@ function recordChoice(choices, voice, tag) {
 // Decide the voice for `tag`.
 //   voice    the voice preferences as stored (snapshotVoice)
 //   choices  { base: voice } remembered so far
-//   ctx      { hasElevenLabsKey, hasHostedPolly, systemVoices,
+//   ctx      { hasElevenLabsKey, elevenLabsVoiceOverride, hasHostedPolly, systemVoices,
 //              voiceboxProfiles, canEspeak, loadPolly: async () => ({ raw, hosted }) }
 // Returns { use, voice, label, choices, fallbackSystemVoice }:
 //   use  'own'     the stored voice, unchanged
