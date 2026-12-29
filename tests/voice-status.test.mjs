@@ -38,12 +38,21 @@ test('a keyless macOS or Windows bot can speak', () => {
   }
 });
 
-test('an ElevenLabs key or a Voicebox profile carries any platform', () => {
-  assert.equal(resolveVoice({ platform: 'linux', ttsApiKey: 'sk-x' }).provider, 'elevenlabs');
+test('a picked ElevenLabs voice or a Voicebox profile carries any platform', () => {
+  assert.equal(resolveVoice({ platform: 'linux', ttsApiKey: 'sk-x', ttsVoiceId: 'abc' }).provider, 'elevenlabs');
   assert.equal(
     resolveVoice({ platform: 'linux', ttsProvider: 'voicebox', voiceboxProfileId: 'p1' }).provider,
     'voicebox',
   );
+});
+
+test('a key with no voice picked: hosted Polly, else the built-in voice (#1061)', () => {
+  const key = { ttsApiKey: 'sk-x', ttsProvider: 'elevenlabs' };
+  assert.equal(resolveVoice({ ...key, platform: 'darwin', hostedPolly: true }).provider, 'polly');
+  assert.equal(resolveVoice({ ...key, platform: 'darwin' }).provider, 'macos-say');
+  assert.equal(resolveVoice({ ...key, platform: 'linux' }).canSpeak, false);
+  assert.equal(resolveVoice({ ...key, platform: 'linux', espeak: true }).canSpeak, true);
+  assert.equal(resolveVoice({ platform: 'linux', hostedPolly: true }).provider, 'polly');
 });
 
 test('choosing a built-in voice is not a reason to nag about a key', () => {

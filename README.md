@@ -152,7 +152,7 @@ If a call goes wrong, the bot's info panel has a **📤 Share this call's log** 
 
 Signed in to openmeetings.ai, your bot speaks with a natural hosted voice out of the box. Without an account it falls back to the basic built-in OS voice. Other options:
 
-- **ElevenLabs:** grab a free API key at **[elevenlabs.io](https://elevenlabs.io)**, paste it in App Settings (**⌘,**), then choose a voice in the bot's settings (the gear on the bot).
+- **ElevenLabs:** grab a free API key at **[elevenlabs.io](https://elevenlabs.io)**, paste it in App Settings (**⌘,**), then choose a voice in the bot's settings (the gear on the bot). Until you choose one, the bot keeps the hosted voice.
 - **Local / open-source (advanced):** run a local voice engine (Kokoro/Voicebox) and point the app at it. See [Voice engine](docs/preferences.md#voice-engine) in the preferences reference.
 - **Premium Mac voices (free, no account):** search "system voice" in System Settings, open the picker under **Accessibility → Spoken Content**, download an "Enhanced" or "Premium" voice, then pick it in the app's voice selector.
 

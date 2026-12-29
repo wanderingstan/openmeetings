@@ -33,10 +33,14 @@ const set = (v) => !!(v && String(v).trim());
 // falls through to the built-in voice at synthesis time (main.js retries there
 // when the primary throws), so reporting the configured value would claim a
 // voice the bot doesn't have.
-function resolveVoice({ ttsApiKey, ttsProvider, voiceboxProfileId, platform } = {}) {
-  const key = set(ttsApiKey);
+//
+// A key alone is not an ElevenLabs voice: there is no default one (#1061).
+// `hostedPolly` is whether the site offers this account Polly right now, and
+// `espeak` whether a Linux machine has espeak-ng.
+function resolveVoice({ ttsApiKey, ttsVoiceId, ttsProvider, voiceboxProfileId, hostedPolly, espeak, platform } = {}) {
+  const key = set(ttsApiKey) && set(ttsVoiceId);
   const voicebox = set(voiceboxProfileId);
-  const builtIn = hasBuiltInVoice(platform);
+  const builtIn = hasBuiltInVoice(platform) || !!espeak;
   const configured = String(ttsProvider || '').trim();
 
   // An explicitly chosen provider wins when it's actually usable. This is the
@@ -52,9 +56,10 @@ function resolveVoice({ ttsApiKey, ttsProvider, voiceboxProfileId, platform } = 
   if (configured === 'polly') return ok('polly');
   if (configured === 'macos-say' && builtIn) return ok('macos-say', { usingBuiltIn: true });
 
-  // Otherwise resolve the way tts.js's 'auto' does — key first, then whatever
-  // else can carry it.
+  // Otherwise resolve the way tts.js's 'auto' does: a chosen ElevenLabs voice,
+  // then hosted Polly, then whatever else can carry it.
   if (key) return ok('elevenlabs');
+  if (hostedPolly) return ok('polly');
   if (voicebox) return ok('voicebox');
   if (builtIn) return ok('macos-say', { usingBuiltIn: true });
 
@@ -63,7 +68,7 @@ function resolveVoice({ ttsApiKey, ttsProvider, voiceboxProfileId, platform } = 
     provider: null,
     usingBuiltIn: false,
     reason: `No text-to-speech available on ${platform || 'this platform'}: it has no built-in voice, `
-      + 'and neither an ElevenLabs key nor a Voicebox profile is configured.',
+      + 'and no hosted (openmeetings.ai sign-in), ElevenLabs or Voicebox voice is set up.',
   };
 }
 

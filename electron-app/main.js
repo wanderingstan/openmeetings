@@ -1202,8 +1202,11 @@ function setCallRecording({ on } = {}) {
 function currentVoiceStatus() {
   const status = resolveVoice({
     ttsApiKey: store?.get('ttsApiKey'),
+    ttsVoiceId: process.env.VIBECONF_TTS_VOICE || store?.get('ttsVoiceId'),
     ttsProvider: store?.get('ttsProvider'),
     voiceboxProfileId: store?.get('voiceboxProfileId'),
+    hostedPolly: !!tts.hostedPolly,
+    espeak: process.platform === 'linux' && !!tts._linuxTtsBin(),
     platform: process.platform,
   });
   // A key can be PRESENT and dead. resolveVoice only asks whether one is set,
@@ -5963,6 +5966,7 @@ async function checkHostedPolly() {
     const available = !!(u && Array.isArray(u.voices) && u.spentMicros < u.limitMicros);
     const wasAvailable = !!tts.hostedPolly;
     tts.hostedPolly = available ? u : null;
+    if (available !== wasAvailable) broadcastToRenderers('voice-status-changed'); // the default voice just changed
     // Hosted voices just appeared (launch, sign-in): there may be a better one
     // for the bot's language than the one it settled for.
     if (available && !wasAvailable && store?.get('captionLanguage')) matchVoiceToLanguage();
@@ -7758,6 +7762,7 @@ async function matchVoiceToLanguage({ tag = String(store?.get('captionLanguage')
       choices: store.get('voiceByLanguage') || {},
       ctx: {
         hasElevenLabsKey: !!tts.apiKey,
+        elevenLabsVoiceOverride: process.env.VIBECONF_TTS_VOICE || '',
         hasHostedPolly: !!tts.hostedPolly,
         systemVoices,
         voiceboxProfiles,
@@ -17094,8 +17099,9 @@ function setupIPC() {
       // regain focus.
       broadcastToRenderers('tts-grant-changed');
     }
-    if (config.voiceId) {
-      store.set('ttsVoiceId', config.voiceId);
+    // '' clears it: back to the default voice.
+    if ('voiceId' in config) {
+      if (config.voiceId) store.set('ttsVoiceId', config.voiceId); else store.delete('ttsVoiceId');
     }
     // The OS's built-in voice name (`say` on macOS, SAPI on Windows) — used
     // when no ElevenLabs key is set, and as the fallback voice when ElevenLabs
@@ -17130,7 +17136,7 @@ function setupIPC() {
     for (const k of ['pollyVoice', 'pollyEngine', 'pollyRegion', 'pollySource']) {
       if (config[k]) store.set(k, config[k]);
     }
-    if (config.provider || config.voiceId) noteVoiceChosen();
+    if (config.provider || 'voiceId' in config) noteVoiceChosen();
   });
 
   // The voice in use because of the language, for the picker to say so.
@@ -17232,7 +17238,7 @@ function setupIPC() {
       const buf = await preview.synthesize(opts.text || 'Hi, this is how I sound.');
       if (!buf) return { ok: false, error: 'no audio' };
       // ElevenLabs returns mp3; the built-in voices (afconvert / SAPI) and Voicebox return WAV.
-      const mime = opts.provider === 'elevenlabs' || opts.provider === 'polly' ? 'audio/mpeg' : 'audio/wav';
+      const mime = ['elevenlabs', 'polly'].includes(preview._resolveProvider()) ? 'audio/mpeg' : 'audio/wav';
       return { ok: true, dataUrl: `data:${mime};base64,${Buffer.from(buf).toString('base64')}` };
     } catch (e) {
       console.warn('[voice-preview] synth failed:', e && e.message);
