@@ -112,6 +112,7 @@ let adoptSessionAsBot = null;
 const { SHARE_SIZE, resolveShareSize, shareWindowPosition, keyEventsFor, clickEventsFor } = require('@vibeconferencing/calls/core/share-surface.js');
 const { installShareKeepalive } = require('./share-keepalive.js');
 const { shareRequestAllowed } = require('./share-address-guard.js');
+const { markSharePage, mayUseMedia } = require('./share-permissions.js');
 const { readFitScriptFor: boardFitReaderFor, FIT_VERSION_SCRIPT: BOARD_FIT_VERSION_SCRIPT } = require('./board-fit.js');
 const { CallRecordingSession } = require('@vibeconferencing/calls/recording/call-recorder.js');
 const { createCallRecordingWindow, createShareCaptureWindow, stopFrameCaptureWindow, sendFrameCaptureCrop } = require('@vibeconferencing/calls/hosts/electron/call-recording-window.js');
@@ -5634,6 +5635,7 @@ function createWhiteboardWindow(roomUrl) {
     // timers/rAF and freeze whiteboard/page animations in what participants see.
     webPreferences: { contextIsolation: true, nodeIntegration: false, partition: sharePartition(), backgroundThrottling: false, offscreen: shareWindowOffscreen },
   });
+  markSharePage(win);
   if (shareWindowOffscreen) {
     // Offscreen rendering paces itself on this clock, not on a display, so it
     // keeps drawing (and the frame capture keeps getting frames) when another
@@ -7000,7 +7002,8 @@ async function resetGuestPartition() {
 // partition so each identity mode shares the exact same handler setup.
 //   - Strip CSP so the preload's page-inject eval() isn't blocked by
 //     Meet's Trusted Types policy.
-//   - Auto-grant the media permissions Meet always asks for.
+//   - Auto-grant the media permissions Meet always asks for (never to a page
+//     in the share window: share-permissions.js).
 //   - Hand getDisplayMedia the right desktopCapturer source (#158).
 //   - Set a Chrome-like UA so Meet doesn't show the "unsupported browser"
 //     gate, and pin Accept-Language to English (#23).
@@ -7032,12 +7035,12 @@ function configureMeetSession(sess) {
 
   sess.setPermissionRequestHandler((webContents, permission, callback, details) => {
     if (permission === 'notifications') return callback(mayNotify(details?.requestingUrl));
-    callback(['media', 'microphone', 'camera', 'display-capture'].includes(permission));
+    callback(mayUseMedia(webContents, permission));
   });
 
   sess.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
     if (permission === 'notifications') return mayNotify(requestingOrigin);
-    return ['media', 'microphone', 'camera', 'display-capture'].includes(permission);
+    return mayUseMedia(webContents, permission);
   });
 
   // Screen-share source selection — always the whiteboard window, captured
