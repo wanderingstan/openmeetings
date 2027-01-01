@@ -68,11 +68,14 @@ async function checkLocalServer(baseUrl, timeoutMs) {
 }
 
 function createMcpClient({ mcpServerPath, baseUrl, botName, roomId, timeoutMs }) {
+  const testPort = new URL(baseUrl).port;
   const child = spawn(process.execPath, [mcpServerPath], {
     cwd: repoRoot,
     env: {
       ...process.env,
       VIBECONF_BASE_URL: baseUrl,
+      // Only the bot under test: never another app running on this machine.
+      ...(testPort ? { VIBECONF_PORT_RANGE: `${testPort}-${testPort}` } : {}),
       VIBECONF_BOT_NAME: botName,
       VIBECONF_ROOM_ID: roomId,
     },

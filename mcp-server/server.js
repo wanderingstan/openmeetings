@@ -214,7 +214,13 @@ function probePorts() {
 const SUPERVISOR_URL = process.env.VIBECONF_SUPERVISOR_URL
   || `http://127.0.0.1:${process.env.VIBECONF_SUPERVISOR_PORT || PORT_LAYOUT.supervisor}`;
 
+// An explicit VIBECONF_PORT_RANGE is a LIMIT, so it skips the directory too.
+// The directory lists every bot on the machine; honouring the range only in the
+// scan let a test pinned to 7901 drive the real bot on 7865: its own bot was
+// too busy to answer the directory's probe, which left the real one as the sole
+// instance, and a sole instance takes any name (nightly, 2026-12-31).
 async function askSupervisor() {
+  if (process.env.VIBECONF_PORT_RANGE) return null;
   try {
     const resp = await vfetch(`${SUPERVISOR_URL}/api/instances`, { signal: AbortSignal.timeout(900) });
     if (!resp.ok) return null;
