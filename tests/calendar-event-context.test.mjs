@@ -21,7 +21,7 @@ const main = readFileSync(join(root, 'electron-app/main.js'), 'utf8');
 const mcp = readFileSync(join(root, 'mcp-server/server.js'), 'utf8');
 
 test('setRoom clears any prior calendar event context', () => {
-  const start = server.indexOf('setRoom(roomId) {');
+  const start = server.indexOf('  setRoom(roomId');
   assert.ok(start > 0);
   // Window, not the whole file, so this stays an assertion about setRoom. Sized
   // generously: setRoom grew a leading comment block (the rejoin-resume guard,

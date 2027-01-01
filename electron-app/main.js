@@ -4579,6 +4579,9 @@ function reconcileScreenSettleWatcher() {
 }
 
 let meetView = null;      // right Meet BrowserView
+// The webContents the current Meet join sent to the meeting URL; null until it
+// has. Only this page can report where that join landed (meet-landing.js).
+let meetJoinContents = null;
 let panelPopoutWindow = null; // when popped out, the panelView lives here instead
 let troubleshootingWindow = null; // the ⓘ window — a second copy of panel.html
 let brainWindow = null;           // #242: the 🧠 window — the agent's activity feed
@@ -6531,6 +6534,10 @@ function loadIdlePage(reason) {
   // than left for a human to infer from a status string in a 4000-line log.
   const inFlight = status === 'navigating' || status === 'joining';
   console.log(`[electron] Loading idle page (${reason}) — callStatus=${status}${inFlight ? ' ⚠️ ABANDONING A JOIN IN FLIGHT' : ''}`);
+  // At rest this view is done with its last join, so the idle page it is about to
+  // report must not count against a new one that starts meanwhile. Mid-join it
+  // stays marked: that landing IS the join failing.
+  if (!inFlight) meetJoinContents = null;
   meetView.webContents.loadURL(getIdleUrl());
 }
 
@@ -11712,6 +11719,7 @@ function createMeetView(partition, { preload = 'preload-meet.js' } = {}) {
 // Position panelView (fixed width on the left) and meetView (rest of the
 // window). Module-level so both createMainWindow and swap-time relayouts
 // share the same logic.
+const { judgeLanding } = require('./meet-landing.js');
 const botViewLayout = require('./bot-view-layout.js');
 // Re-assert the Meet zoom for the current state. setZoomFactor is per-webContents
 // and survives Meet's SPA routing, but a REAL document reload resets it — so this
@@ -14023,6 +14031,7 @@ async function _openMeetInFreshView(meetUrl, { guestFallback = false } = {}) {
   // a teardown /bot-view load still in flight — can't finish loading and emit a
   // 'meet-landing' that this very join would then misread as its own failure.
   destroyProviderView();
+  meetJoinContents = null; // nothing has been sent to the meeting yet
 
   // Is this profile signed into Google? Drives both the cache-clear decision
   // and the authuser pin below. With a single partition (#282) we can't infer
@@ -14107,6 +14116,7 @@ async function _openMeetInFreshView(meetUrl, { guestFallback = false } = {}) {
   // #346: the URL we ASKED for. createMeetView logs where we actually land, so
   // the pair together shows any redirect that took us somewhere else.
   console.log('[electron] Loading Meet URL:', urlToLoad);
+  meetJoinContents = meetView.webContents;
   meetView.webContents.loadURL(urlToLoad);
 
   // Forward preload-meet's console output to main stdout so [electron-meet]
@@ -16313,9 +16323,11 @@ function setupIPC() {
     // working memory). But if a spurious "You can't join" page made the error
     // path clearRoom() and the operator then manually recovered (#238), roomId
     // is null here and we must re-set it so the app tracks the call again.
+    // The page sends this once it is IN the call, and nothing reports 'in-call'
+    // a second time, so the status must survive (callInProgress).
     if (meetCode && localServer.roomId !== meetCode) {
       console.log('[electron] start-sync re-establishing room (was', localServer.roomId, '→', meetCode + ')');
-      localServer.setRoom(meetCode);
+      localServer.setRoom(meetCode, { callInProgress: true });
     }
     sync.updateConfig({ roomId: meetCode, baseUrl: getWebsiteUrl() });
     if (botName) sync.updateConfig({ botName });
@@ -16876,13 +16888,18 @@ function setupIPC() {
   // idle page is completely normal at rest and only means something went wrong
   // if we were mid-join — so the same event is silence in one state and a
   // hard failure in the other.
-  ipcMain.on('meet-landing', async (_event, { landing, url } = {}) => {
+  ipcMain.on('meet-landing', async (event, { landing, url } = {}) => {
     // 'navigating' is set the instant a join is requested; 'joining' once the
     // page starts driving Meet's pre-join. Anything else (idle, in-call,
-    // after-call-work) means nobody was trying to join, so this is routine.
-    const joinInFlight = localServer.callStatus === 'navigating' || localServer.callStatus === 'joining';
-    if (!joinInFlight) {
-      console.log(`[meet-landing] ${landing} at ${url} (no join in flight — ignoring)`);
+    // after-call-work) means nobody was trying to join, so this is routine. So
+    // is a report from a page this join did not open: see meet-landing.js.
+    const verdict = judgeLanding({
+      callStatus: localServer.callStatus,
+      sender: event.sender,
+      joinView: meetJoinContents,
+    });
+    if (!verdict.failed) {
+      console.log(`[meet-landing] ${landing} at ${url} (${verdict.why} — ignoring)`);
       return;
     }
 
