@@ -800,7 +800,10 @@ class LocalServer {
     };
   }
 
-  setRoom(roomId) {
+  // callInProgress: the bot is already in this call and only the room was lost
+  // (start-sync after a wrongly failed join). Keeps an 'in-call' status instead
+  // of announcing a join that will never complete.
+  setRoom(roomId, { callInProgress = false } = {}) {
     // Rejoining the SAME room while a call id is still live (i.e. during
     // after-call-work, which deliberately does not clear it — see the
     // isFinished() guard in _setCallStatus). The call id survives that rejoin,
@@ -899,7 +902,13 @@ class LocalServer {
     // status text handled in the CALL_EVENTS.statusUpdate listener in
     // main.js), so agents polling get_room_info can tell "dispatched" from
     // "Meet is actually attempting to admit us" apart.
-    this.setCallStatus('navigating');
+    if (callInProgress && this.callStatus === 'in-call') {
+      // The status isn't changing, so setCallStatus would do nothing, but the
+      // call id and the watchdogs were just reset above and still need starting.
+      this._trackActiveCall('in-call');
+    } else {
+      this.setCallStatus('navigating');
+    }
   }
 
   clearRoom() {
@@ -1109,6 +1118,30 @@ class LocalServer {
     }
     this.onCallStatusChange(status);
 
+    this._trackActiveCall(status);
+
+    // Drop pending speech if we never made it in (call failed / cleared).
+    // Pending flush itself is gated on first-participants-seen, not in-call —
+    // 'in-call' fires when Meet's UI is up, but the bot's mic track isn't
+    // reliably connected to other participants until the people pane is
+    // populated (a stronger 'fully wired up' signal). See _flushPendingBotSpeech.
+    // Teardown-ish cleanup waits for the END of the lifecycle. During
+    // after-call-work the call is over but the agent is still working, and
+    // dropping its state there is exactly what this phase exists to prevent.
+    if (isFinished(status)) {
+      this.callId = null;
+      this.callStartedAt = null;
+      if (this.pendingBotSpeech.length > 0) {
+        console.log('[local-server] Dropping', this.pendingBotSpeech.length, 'unflushed bot speech entries (call ended)');
+        this.pendingBotSpeech = [];
+      }
+      this._resetAutoLeave();
+    }
+  }
+
+  // What a call needs running while it is live: its id, its presence heartbeat
+  // and its watchdogs. Starts whichever of them isn't already.
+  _trackActiveCall(status) {
     // Mint a first-class call ID when a call begins — the first transition into
     // an active state (navigating / joining / waiting / in-call) without one.
     // Format: <roomCode>-<compact-UTC-timestamp> (e.g. kku-fpvq-smx-20260629T164900Z).
@@ -1164,24 +1197,6 @@ class LocalServer {
     if (status === 'in-call') this._startAloneWatchdog();
     // #749: and the no-agent clock.
     if (status === 'in-call') { this._inCallSince = Date.now(); this._startNoAgentWatchdog(); }
-
-    // Drop pending speech if we never made it in (call failed / cleared).
-    // Pending flush itself is gated on first-participants-seen, not in-call —
-    // 'in-call' fires when Meet's UI is up, but the bot's mic track isn't
-    // reliably connected to other participants until the people pane is
-    // populated (a stronger 'fully wired up' signal). See _flushPendingBotSpeech.
-    // Teardown-ish cleanup waits for the END of the lifecycle. During
-    // after-call-work the call is over but the agent is still working, and
-    // dropping its state there is exactly what this phase exists to prevent.
-    if (isFinished(status)) {
-      this.callId = null;
-      this.callStartedAt = null;
-      if (this.pendingBotSpeech.length > 0) {
-        console.log('[local-server] Dropping', this.pendingBotSpeech.length, 'unflushed bot speech entries (call ended)');
-        this.pendingBotSpeech = [];
-      }
-      this._resetAutoLeave();
-    }
   }
 
   // Register a local file as a whiteboard asset and return an opaque
