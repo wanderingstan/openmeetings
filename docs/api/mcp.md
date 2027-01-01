@@ -17,7 +17,7 @@ and the named field or `meta.action`. `GET room` is `GET /api/sync/{room}`.
 | `VIBECONF_BOT_NAME` | The name it joins under, and the `bot` on polls. |
 | `VIBECONF_ROOM_ID` | A room to use when a tool is called without one. |
 | `VIBECONF_SUPERVISOR_URL` | The directory. Default port `7864`. |
-| `VIBECONF_PORT_RANGE` | Ports to scan when the directory is not answering. Default `7865-7910`. |
+| `VIBECONF_PORT_RANGE` | Ports to scan when the directory is not answering. Default `7865-7910`. Setting it limits the session to those ports (plus `VIBECONF_BASE_URL`'s): the directory is not asked for bots. |
 
 It reads the bearer token from `~/.vibeconferencing/local-tokens/<port>.token`
 on every request. `join_call` with a `bot_name` re-points the session at

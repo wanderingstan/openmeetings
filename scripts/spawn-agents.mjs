@@ -75,6 +75,8 @@ function writeMcpConfig(bot) {
           VIBECONF_ROOM_ID: '',
           VIBECONF_BOT_NAME: bot.name,
           VIBECONF_BASE_URL: `http://127.0.0.1:${bot.port}`,
+          // Only this bot: never the real app running beside the fleet.
+          VIBECONF_PORT_RANGE: `${bot.port}-${bot.port}`,
         },
       },
     },
