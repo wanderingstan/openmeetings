@@ -3,7 +3,7 @@
 // re-sync detection, backend selection, and an end-to-end run against a
 // temp archive dir through the rsync backend.
 
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -18,6 +18,40 @@ const {
 } = mod;
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'sync-calls-'));
+
+// Nothing here may depend on, or reach, this machine's real archive. main()
+// reads ~/.config/vibeconf/sync-calls.env, and on a laptop that archives over
+// ssh these tests once copied fake calls to the real disk (2026-10-27). So:
+// drop inherited settings, read an empty config file, and make `ssh` a
+// tripwire that logs the attempt and fails. after() checks it never fired.
+for (const k of Object.keys(process.env)) {
+  if (/^VIBECONF_(SYNC_|RCLONE_|DRIVE_ARCHIVE_DIR$|PROFILES_ROOT$)/.test(k)) delete process.env[k];
+}
+const isolation = tmp();
+const EMPTY_CONFIG = path.join(isolation, 'empty.env');
+fs.writeFileSync(EMPTY_CONFIG, '');
+process.env.VIBECONF_SYNC_CONFIG = EMPTY_CONFIG;
+function tripwireSsh(dir) {
+  const bin = path.join(dir, 'tripwire-ssh');
+  const log = path.join(dir, 'ssh-attempts.log');
+  fs.writeFileSync(bin, `#!/bin/sh\necho "$*" >> '${log}'\nexit 255\n`, { mode: 0o755 });
+  return { bin, attempts: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '') };
+}
+const tripwire = tripwireSsh(isolation);
+process.env.VIBECONF_SYNC_SSH_CMD = tripwire.bin;
+after(() => assert.equal(tripwire.attempts(), '', 'no test may open an ssh connection'));
+
+// Run fn with these env vars, then put the environment back exactly as it was
+// (main() also writes the config file's settings into process.env).
+function withEnv(vars, fn) {
+  const before = { ...process.env };
+  Object.assign(process.env, vars);
+  try { return fn(); } finally {
+    for (const k of Object.keys(process.env)) if (!(k in before)) delete process.env[k];
+    Object.assign(process.env, before);
+  }
+}
+
 const HAVE_RSYNC = (() => { try { execSync('command -v rsync', { stdio: 'ignore' }); return true; } catch { return false; } })();
 
 // A fake profile with one call folder shaped like the app writes it.
@@ -305,8 +339,7 @@ test('--prune is refused for any backend but ssh: a copy into the Drive folder p
 });
 
 test('end to end through the ssh backend with --prune: recordings are deleted locally only once their hashes match the remote copy', { skip: !HAVE_RSYNC }, () => {
-  process.env.VIBECONF_SYNC_SSH_CMD = fakeSsh();
-  try {
+  withEnv({ VIBECONF_SYNC_SSH_CMD: fakeSsh() }, () => {
     const root = tmp();
     const archive = tmp();
     const call = fakeCall(root, 'Default', 'wcj-odpo-wrb-20260901T150000Z', { botName: 'Jimmy', ageMin: 30, files: { 'summary.md': 'hi', 'call-recording-share.webm': 'share' } });
@@ -341,17 +374,47 @@ test('end to end through the ssh backend with --prune: recordings are deleted lo
     // Nothing left: up to date.
     r = runMain(['--profiles-root', root, '--ssh-dest', `fakehost:${archive}`, '--profiles', 'Default', '--prune']);
     assert.match(r.out, /0 synced, 1 already up to date/);
-  } finally { delete process.env.VIBECONF_SYNC_SSH_CMD; }
+  });
 });
 
 test('VIBECONF_SYNC_PROFILES="*" means every profile with calls', () => {
   const root = tmp();
   fakeCall(root, 'Default', 'wcj-odpo-wrb-20260901T150000Z', { ageMin: 1 });
   fakeCall(root, 'bot8', 'wcj-odpo-wrb-20260901T150000Z', { ageMin: 1 });
-  process.env.VIBECONF_SYNC_PROFILES = '*';
-  try {
+  withEnv({ VIBECONF_SYNC_PROFILES: '*' }, () => {
     const { out } = runMain(['--profiles-root', root, '--status']);
     assert.match(out, /Default\/wcj/);
     assert.match(out, /bot8\/wcj/);
-  } finally { delete process.env.VIBECONF_SYNC_PROFILES; }
+  });
+});
+
+test('an explicit --dest beats an ssh destination and pruning from the config file, and opens no ssh connection', { skip: !HAVE_RSYNC }, () => {
+  const root = tmp();
+  const archive = tmp();
+  const call = fakeCall(root, 'Default', 'wcj-odpo-wrb-20260901T150000Z', { ageMin: 30 });
+  const ssh = tripwireSsh(tmp());
+  const config = path.join(tmp(), 'sync-calls.env');
+  fs.writeFileSync(config, 'VIBECONF_SYNC_SSH_DEST=realhost:/real/archive\nVIBECONF_SYNC_PROFILES=*\nVIBECONF_SYNC_PRUNE_AFTER_VERIFY=1\n');
+  const env = { VIBECONF_SYNC_CONFIG: config, VIBECONF_SYNC_SSH_CMD: ssh.bin };
+  const base = ['--profiles-root', root];
+
+  let r = withEnv(env, () => runMain([...base, '--dest', archive]));
+  assert.equal(r.code, 0, r.out);
+  assert.equal(ssh.attempts(), '', 'no ssh connection');
+  assert.ok(fs.existsSync(path.join(archive, destinationFor('wcj-odpo-wrb-20260901T150000Z', 'Jimmy'), 'call-recording.mp4')));
+  assert.ok(fs.existsSync(path.join(call, 'call-recording.mp4')), 'nothing pruned');
+
+  // A --prune typed by hand is still refused, not quietly dropped.
+  r = withEnv(env, () => runMain([...base, '--dest', archive, '--prune']));
+  assert.equal(r.code, 2, r.out);
+  assert.match(r.out, /cannot prune with the rsync backend/);
+  assert.equal(ssh.attempts(), '');
+
+  // Without --dest the configured ssh destination is used, and a typed
+  // --ssh-dest still wins over --dest. (Also proves the tripwire catches it.)
+  r = withEnv(env, () => runMain(base));
+  assert.equal(r.code, 1, r.out);
+  assert.match(ssh.attempts(), /realhost mkdir -p/);
+  r = withEnv(env, () => runMain([...base, '--dest', archive, '--ssh-dest', 'typedhost:/x']));
+  assert.match(ssh.attempts(), /typedhost mkdir -p/);
 });
