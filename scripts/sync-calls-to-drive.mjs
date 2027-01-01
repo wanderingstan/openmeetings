@@ -51,7 +51,9 @@
 //      over ssh to another machine's disk — the Mac mini's 14 TB archive
 //      drive — which then pushes to Drive with rclone on its own timer
 //      (scripts/push-archive-to-drive.sh). Takes precedence over the other
-//      two when set. The only backend that can PRUNE (below).
+//      two when set, except that a --dest typed on the command line beats an
+//      ssh destination (and pruning) that came from the settings. The only
+//      backend that can PRUNE (below).
 //   With none configured it exits 2 and says so; it never silently does
 //   nothing.
 //
@@ -70,7 +72,9 @@
 // read by this script itself), not in a shell profile: launchd runs a
 // non-interactive login shell, which never sources ~/.zshrc, and the project's
 // CLAUDE.md has a whole section on the hours that particular trap has cost.
-// Environment variables already set still win over the file.
+// Environment variables already set still win over the file. To read a
+// different file, set VIBECONF_SYNC_CONFIG to its path (the tests do, so they
+// never pick up this machine's real archive).
 //
 // FAIL-SAFE AGAINST THE AGENT'S OWN UPLOAD: copies use --ignore-existing on
 // both backends. A file that is already on Drive under the same path — the
@@ -92,7 +96,8 @@
 //        [--profiles Default,dev | --all-profiles] [--min-age-min N]
 //        [--dest /path/to/synced/archive] [--remote "Name:path"] [--owner stan]
 //        [--root-folder-id <Drive folder id>] [--ssh-dest host:/path] [--prune]
-//   Config file: ~/.config/vibeconf/sync-calls.env (VIBECONF_* KEY=VALUE lines)
+//   Config file: ~/.config/vibeconf/sync-calls.env (VIBECONF_* KEY=VALUE lines),
+//   or the file named by VIBECONF_SYNC_CONFIG
 //
 // Install the timer: see scripts/com.vibeconf.sync-calls.plist and
 // scripts/SCHEDULING.md ("Call archive sync to Drive").
@@ -329,7 +334,7 @@ export function defaultProfilesRoot() {
 }
 
 function parseArgs(argv) {
-  loadConfigFile();
+  loadConfigFile(process.env.VIBECONF_SYNC_CONFIG || CONFIG_FILE);
   const o = {
     dryRun: false, status: false, verbose: false, allProfiles: false,
     profiles: (process.env.VIBECONF_SYNC_PROFILES || DEFAULTS.profiles.join(',')).split(',').map((s) => s.trim()).filter(Boolean),
@@ -345,8 +350,10 @@ function parseArgs(argv) {
   };
   // "*" in the config file means every profile (test fleets come and go).
   if (o.profiles.includes('*')) o.allProfiles = true;
+  const typed = new Set(); // destination flags given on the command line
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    if (['--dest', '--ssh-dest', '--prune'].includes(a)) typed.add(a);
     const next = () => argv[++i];
     if (a === '--dry-run') o.dryRun = true;
     else if (a === '--status') o.status = true;
@@ -363,6 +370,14 @@ function parseArgs(argv) {
     else if (a === '--profiles-root') o.profilesRoot = next();
     else if (a === '--help' || a === '-h') { printHelp(); process.exit(0); }
     else { console.error(`unknown argument: ${a}`); printHelp(); process.exit(1); }
+  }
+  // A typed --dest means "copy there", so it beats an ssh destination that only
+  // came from the settings. Pruning from the settings goes with it: it belongs
+  // to the ssh destination, and main() refuses it for a local folder. A typed
+  // --prune stays, and is refused out loud.
+  if (typed.has('--dest') && !typed.has('--ssh-dest')) {
+    o.sshDest = null;
+    if (!typed.has('--prune')) o.prune = false;
   }
   return o;
 }

@@ -416,7 +416,9 @@ folder per person instead, set `VIBECONF_SYNC_OWNER=stan` (layout becomes
    rclone is re-rooted there for the copy, nothing in its config changes.
 
 3. `VIBECONF_SYNC_SSH_DEST` — `host:/absolute/path` on another machine,
-   reached with `rsync` over ssh. Wins over the other two when set. This is how
+   reached with `rsync` over ssh. Wins over the other two when set (but an
+   explicit `--dest` on the command line beats it, and turns off pruning that
+   came from the settings). This is how
    Stan's laptop archives: calls go to the Mac mini's 14 TB disk, and the mini
    uploads them to Drive (below). Laptops should use this rather than the
    Drive folder: the Drive desktop app keeps a local copy of everything copied
@@ -462,7 +464,8 @@ Install the timer (any machine whose bots' calls should be archived):
     launchctl load ~/Library/LaunchAgents/com.vibeconf.sync-calls.plist
 
 Settings go in `~/.config/vibeconf/sync-calls.env` as `KEY=VALUE` lines
-(environment variables already set take precedence). Files already on Drive
+(environment variables already set take precedence; `VIBECONF_SYNC_CONFIG`
+names a different file). Files already on Drive
 under the same path — the bot's own after-call upload got there first — are
 never overwritten. Hand-run / inspect:
 
