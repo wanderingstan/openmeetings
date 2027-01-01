@@ -5970,14 +5970,27 @@ function hostedPollyRequest({ text, voice, engine }) {
 
 // Ask the site whether this account has hosted voices left. Until it says yes
 // (signed in, the site deployed, allowance remaining) nothing changes: auto
-// voice selection stays on ElevenLabs or the built-in voice. Best-effort.
+// voice selection stays on ElevenLabs or the built-in voice. No answer (a
+// network blip) changes nothing, and asks again in a minute: hosted-polly.js.
+let _hostedPollyRetry = null;
 async function checkHostedPolly() {
+  const { readHostedPolly, RETRY_MS } = require('./hosted-polly.js');
+  clearTimeout(_hostedPollyRetry);
+  _hostedPollyRetry = null;
   try {
     const r = await websiteRequest('/api/tts/usage');
-    const u = r.status === 200 ? r.json : null;
-    const available = !!(u && Array.isArray(u.voices) && u.spentMicros < u.limitMicros);
     const wasAvailable = !!tts.hostedPolly;
-    tts.hostedPolly = available ? u : null;
+    const { hosted, retry } = readHostedPolly(r, tts.hostedPolly);
+    if (retry) {
+      console.warn(`[polly] hosted voices check got no answer (${r.error || `HTTP ${r.status}`}); keeping them ${wasAvailable ? 'on' : 'off'}, asking again in ${RETRY_MS / 1000}s`);
+      clearTimeout(_hostedPollyRetry);
+      _hostedPollyRetry = setTimeout(checkHostedPolly, RETRY_MS);
+      _hostedPollyRetry.unref?.();
+      return;
+    }
+    const u = r.status === 200 ? r.json : null;
+    const available = !!hosted;
+    tts.hostedPolly = hosted;
     if (available !== wasAvailable) broadcastToRenderers('voice-status-changed'); // the default voice just changed
     // Hosted voices just appeared (launch, sign-in): there may be a better one
     // for the bot's language than the one it settled for.
@@ -5986,8 +5999,8 @@ async function checkHostedPolly() {
     if (u) {
       console.log(`[polly] hosted voices: $${(u.spentMicros / 1e6).toFixed(2)} of $${(u.limitMicros / 1e6).toFixed(2)} used this month${available ? '' : ' (used up)'}`);
     }
-  } catch {
-    tts.hostedPolly = null;
+  } catch (err) {
+    console.warn('[polly] hosted voices check failed:', err.message);
   }
 }
 
@@ -10720,6 +10733,7 @@ app.whenReady().then(async () => {
       checkHostedPolly();
     } else {
       console.log('[electron] Not logged in — user can click Log in button');
+      checkHostedPolly(); // launched offline looks the same as signed out; this one retries
     }
   });
 
