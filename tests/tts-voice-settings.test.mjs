@@ -80,7 +80,8 @@ test('the audio cache keys on every voice setting', () => {
   // the speed up mid-call keeps replaying "Okay." at the old speed forever,
   // while new text renders at the new one — the bot audibly disagrees with
   // itself. Same for the other four.
-  const base = { apiKey: 'k' };
+  // A picked voice, so this is ElevenLabs: the OS voice ignores these settings.
+  const base = { apiKey: 'k', voiceId: 'v' };
   const key = (extra) => new TTSProvider({ ...base, ...extra })._cacheKey('Okay.');
   const original = key({});
   for (const extra of [

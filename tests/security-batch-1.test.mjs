@@ -42,7 +42,8 @@ test('macOS say is run without a shell', () => {
   const src = readFileSync(new URL('../electron-app/tts.js', import.meta.url), 'utf8');
   const body = src.slice(src.indexOf('async _macosSay('), src.indexOf('async _windowsSapi('));
   assert.doesNotMatch(body, /execSync\(/);
-  assert.match(body, /execFileSync\('say'/);
+  assert.match(body, /runFile\('say'/);
+  assert.match(src, /require\('child_process'\)\.execFile\(/, 'runFile takes an argument list, never a command string');
 });
 
 test('local servers refuse a rebound hostname and a cross-site write', () => {
