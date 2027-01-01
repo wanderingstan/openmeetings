@@ -7510,12 +7510,11 @@ function prewarmAckCache() {
   ackCachePrewarmedForCall = true;
   const { ackShortPhrases, ackLongPhrases } = require('./ack').getPrefs(store); // in the call's language
   const ackPhrases = [...new Set([...ackShortPhrases, ...ackLongPhrases])];
-  console.log(ts(), `🔥 [tts] pre-warming cache for ${ackPhrases.length} ack phrases`);
-  for (const phrase of ackPhrases) {
-    tts.synthesize(phrase).catch((err) => {
-      console.warn(ts(), '[tts] ack cache prewarm failed for', JSON.stringify(phrase), '—', err.message);
-    });
-  }
+  tts.diskCacheDir = path.join(app.getPath('userData'), 'tts-cache');
+  const left = tts.prewarm(ackPhrases, {
+    onError: (phrase, err) => console.warn(ts(), '[tts] ack cache prewarm failed for', JSON.stringify(phrase), '—', err.message),
+  });
+  console.log(ts(), `🔥 [tts] pre-warming cache: ${left} of ${ackPhrases.length} ack phrases to make`);
 }
 
 function speakText(text, voice, emoji, { volume, ack } = {}) {
@@ -7792,9 +7791,10 @@ async function matchVoiceToLanguage({ tag = String(store?.get('captionLanguage')
     // finishes, and restores, before this lands.
     enqueueAudio(async () => {
       if (run !== _languageVoiceRun) return;
-      const before = tts._cacheKey('');
       applyVoice(plan.voice, { tag, fallbackSystemVoice: plan.fallbackSystemVoice });
-      if (tts._cacheKey('') !== before && ackCachePrewarmedForCall) { ackCachePrewarmedForCall = false; prewarmAckCache(); }
+      // The voice or the phrases may have changed with the language. Costs
+      // nothing if neither did: only what is missing gets made.
+      if (ackCachePrewarmedForCall) { ackCachePrewarmedForCall = false; prewarmAckCache(); }
     });
     _languageVoice = tag ? { tag, language: languageName(tag), label: plan.label, use: plan.use } : null;
     console.log('[voice] language', tag || '(none)', '→', plan.use, plan.label);

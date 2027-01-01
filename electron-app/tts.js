@@ -145,6 +145,21 @@ function isPollyCredentialError(err) {
     || /ExpiredToken|TokenRefreshRequired/i.test(name);
 }
 
+// Run a program without blocking, and without a shell. These used to be
+// execFileSync, which froze the whole app (Electron's main thread) for as long
+// as the OS voice took: about 0.3-1s per phrase, and a join warms 25 of them.
+function runFile(cmd, args, opts) {
+  return new Promise((resolve, reject) => {
+    require('child_process').execFile(cmd, args, { windowsHide: true, ...opts }, (err, stdout, stderr) => {
+      if (err) { err.stderr = stderr; reject(err); } else resolve(stdout);
+    });
+  });
+}
+
+// Pre-made phrases kept on disk are remade after this long, in case the voice
+// itself was updated or installed since.
+const DISK_CACHE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
 class TTSProvider {
   constructor(config = {}) {
     this.provider = config.provider || 'auto'; // see _resolveProvider
@@ -212,8 +227,13 @@ class TTSProvider {
     this.ttsSimilarityBoost = numOr(config.ttsSimilarityBoost, 0.75);
     this.ttsStyle = numOr(config.ttsStyle, 0);
     this.ttsSpeakerBoost = config.ttsSpeakerBoost ?? true;
-    this._queue = [];
+    this._queue = []; // what the bot is about to say
     this._active = false;
+    this._warmQueue = []; // phrases made ahead of time (prewarm); always yields to _queue
+    this._warming = null; // the one being made now
+    // Where prewarm() keeps the OS voice's phrases between calls. main.js sets
+    // it; '' keeps them in memory only.
+    this.diskCacheDir = config.diskCacheDir || '';
     // Small LRU of already-synthesized audio, keyed on text + everything that
     // affects HOW it's rendered (provider/voice/model). The ack phrase pool
     // (preferences-schema.js) is small and fixed, so its handful of strings
@@ -237,14 +257,24 @@ class TTSProvider {
     return text.trim().split(/\s+/).length <= this._cacheMaxWords;
   }
 
+  _isSystemVoice(provider = this._resolveProvider()) {
+    return provider === 'macos-say' || provider === 'system';
+  }
+
+  // Only what changes how THIS provider sounds. A setting it ignores must not
+  // be here: with the call's language in every key, a macOS voice's phrases
+  // were all thrown away and made again each time the language was set (#1051).
   _cacheKey(text) {
     const provider = this._resolveProvider();
+    if (this._isSystemVoice(provider)) {
+      // The language picks the voice for espeak only; `say` and SAPI go by name.
+      const language = process.platform === 'linux' ? this.language : '';
+      return ['system', this.macosVoice, language, text].join('\0');
+    }
     return [
       provider,
       this.voiceId,
       this.modelId,
-      this.macosVoice,
-      this.language,
       this.voiceboxProfileId,
       this.voiceboxEngine,
       this.pollyVoice,
@@ -293,39 +323,89 @@ class TTSProvider {
     // same phrase spoken later hash to the same entry.
     text = applyTtsPronunciationFixes(text);
 
-    const cacheable = this._isCacheable(text);
     // A cache hit skips the queue entirely — no reason to wait behind an
     // in-flight synthesis for audio we already have.
-    const key = cacheable ? this._cacheKey(text) : null;
-    if (key && this._cache.has(key)) {
-      const buf = this._cache.get(key);
-      this._cache.delete(key);
-      this._cache.set(key, buf); // refresh recency
-      return buf;
-    }
+    const hit = this._isCacheable(text) ? this._cacheGet(this._cacheKey(text)) : null;
+    if (hit) return hit;
 
     // Serialize TTS requests to avoid concurrent API limit
     return new Promise((resolve, reject) => {
-      this._queue.push({ text, key, resolve, reject });
+      this._queue.push({ text, resolve, reject });
       this._processQueue();
     });
   }
 
-  _processQueue() {
-    if (this._active || this._queue.length === 0) return;
-    this._active = true;
-    const { text, key, resolve, reject } = this._queue.shift();
+  // Make short phrases ahead of time, so saying one later is instant. Runs in
+  // the background, one at a time, and anything the bot actually says goes
+  // first. Replaces whatever an earlier prewarm had left to do. Returns how
+  // many still have to be made (the rest were in memory or on disk).
+  prewarm(phrases, { onError = () => {} } = {}) {
+    this._pruneDiskCache();
+    this._warmQueue = [];
+    for (const phrase of phrases) {
+      const text = applyTtsPronunciationFixes(phrase);
+      if (!text?.trim() || !this._isCacheable(text)) continue;
+      const key = this._cacheKey(text);
+      if (this._cache.has(key)) continue;
+      const saved = this._diskGet(key);
+      if (saved) this._cachePut(key, saved);
+      else this._warmQueue.push({ text, key, onError });
+    }
+    const left = this._warmQueue.length;
+    this._processQueue();
+    return left;
+  }
 
+  _processQueue() {
+    if (this._active) return;
+    if (this._queue.length) {
+      // An OS voice can run beside a phrase being warmed. A network provider
+      // waits for it: one request at a time.
+      if (this._warming && !(this._warming.system && this._isSystemVoice())) return;
+      this._active = true;
+      const { text, resolve, reject } = this._queue.shift();
+      // The key is taken here, not when the text was queued: the voice may have
+      // changed in between, and this is the moment it is read.
+      const key = this._isCacheable(text) ? this._cacheKey(text) : null;
+      const hit = key && this._cacheGet(key);
+      (hit ? Promise.resolve(hit) : this._doSynthesize(text))
+        .then((buf) => {
+          if (buf && key) this._cachePut(key, buf);
+          resolve(buf);
+        })
+        .catch(reject)
+        .finally(() => {
+          this._active = false;
+          this._processQueue();
+        });
+      return;
+    }
+    if (this._warming) return;
+    this._warmQueue = this._warmQueue.filter((w) => !this._cache.has(w.key));
+    // Only phrases for the voice in use right now. While a line is spoken in a
+    // one-off voice the rest wait, until it next speaks in its own.
+    const i = this._warmQueue.findIndex((w) => w.key === this._cacheKey(w.text));
+    if (i < 0) return;
+    const [{ text, key, onError }] = this._warmQueue.splice(i, 1);
+    const system = this._isSystemVoice();
+    this._warming = { system };
     this._doSynthesize(text)
       .then((buf) => {
-        if (buf && key) this._cachePut(key, buf);
-        resolve(buf);
+        if (!buf) return;
+        this._cachePut(key, buf);
+        if (system) this._diskPut(key, buf);
       })
-      .catch(reject)
+      .catch((err) => onError(text, err))
       .finally(() => {
-        this._active = false;
+        this._warming = null;
         this._processQueue();
       });
+  }
+
+  _cacheGet(key) {
+    const buf = this._cache.get(key);
+    if (buf) this._cachePut(key, buf); // refresh recency
+    return buf || null;
   }
 
   _cachePut(key, buf) {
@@ -334,6 +414,47 @@ class TTSProvider {
     if (this._cache.size > this._cacheCap) {
       this._cache.delete(this._cache.keys().next().value); // evict least-recently-used
     }
+  }
+
+  // Phrases on disk. Only prewarm() writes here, so only the fixed phrase lists
+  // are ever saved, never what was said in a call. OS voices only. Best effort
+  // throughout: any failure just means the phrase is made again.
+  _diskPath(key) {
+    const hash = require('crypto').createHash('sha256').update(`${process.platform}\0${require('os').release()}\0${key}`).digest('hex');
+    return require('path').join(this.diskCacheDir, `${hash}.wav`);
+  }
+
+  _diskGet(key) {
+    if (!this.diskCacheDir || !this._isSystemVoice()) return null;
+    try {
+      const b = require('fs').readFileSync(this._diskPath(key));
+      return b.length ? b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) : null;
+    } catch { return null; }
+  }
+
+  _diskPut(key, buf) {
+    if (!this.diskCacheDir) return;
+    const fs = require('fs');
+    try {
+      fs.mkdirSync(this.diskCacheDir, { recursive: true });
+      const file = this._diskPath(key);
+      const tmp = `${file}.${process.pid}.tmp`; // renamed into place, so never half a file
+      fs.writeFileSync(tmp, Buffer.from(buf));
+      fs.renameSync(tmp, file);
+    } catch { /* made again next time */ }
+  }
+
+  _pruneDiskCache() {
+    if (!this.diskCacheDir || this._diskPruned) return;
+    this._diskPruned = true;
+    const fs = require('fs');
+    try {
+      for (const name of fs.readdirSync(this.diskCacheDir)) {
+        if (!/^[0-9a-f]{64}\.wav(\.\d+\.tmp)?$/.test(name)) continue;
+        const file = require('path').join(this.diskCacheDir, name);
+        if (Date.now() - fs.statSync(file).mtimeMs > DISK_CACHE_MAX_AGE_MS) fs.unlinkSync(file);
+      }
+    } catch { /* no folder yet */ }
   }
 
   _resolveProvider() {
@@ -475,7 +596,6 @@ class TTSProvider {
   // (no afconvert step needed). Text goes through a temp file, like _windowsSapi,
   // so arbitrary model output can't hit quoting/length limits or be read as args.
   async _linuxEspeak(text) {
-    const { execFileSync } = require('child_process');
     const os = require('os');
     const path = require('path');
     const fs = require('fs');
@@ -501,11 +621,11 @@ class TTSProvider {
       // call's language; an espeak voice picker (via `espeak-ng --voices`) is
       // the follow-up.
       const args = ['-f', txtPath, '-w', wavPath];
-      const run = (a) => execFileSync(bin, a, { timeout: 20000, stdio: ['ignore', 'ignore', 'pipe'] });
+      const run = (a) => runFile(bin, a, { timeout: 20000 });
       const lang = this.language ? require('./language-voice.js').espeakVoice(this.language) : '';
       try {
         // An espeak without that language errors; the default voice still speaks.
-        try { run(lang ? ['-v', lang, ...args] : args); } catch (err) { if (!lang) throw err; run(args); }
+        try { await run(lang ? ['-v', lang, ...args] : args); } catch (err) { if (!lang) throw err; await run(args); }
       } catch (err) {
         const detail = String(err.stderr || '').trim().split('\n')[0] || err.message;
         throw new Error(`Linux TTS (${bin}) failed: ${detail}`);
@@ -523,7 +643,6 @@ class TTSProvider {
 
   async _macosSay(text) {
     // Use macOS `say` command to generate audio, then convert to WAV
-    const { execFileSync } = require('child_process');
     const os = require('os');
     const path = require('path');
     const fs = require('fs');
@@ -547,10 +666,10 @@ class TTSProvider {
       // paths) so a leading dash cannot be read as an option either.
       fs.writeFileSync(txtPath, text, 'utf8');
       const voiceArgs = this.macosVoice ? ['-v', String(this.macosVoice)] : [];
-      execFileSync('say', [...voiceArgs, '-o', aiffPath, '-f', txtPath], { timeout: 15000 });
+      await runFile('say', [...voiceArgs, '-o', aiffPath, '-f', txtPath], { timeout: 15000 });
 
       // Convert AIFF to WAV (Web Audio API decodes WAV reliably)
-      execFileSync('afconvert', ['-f', 'WAVE', '-d', 'LEI16@22050', aiffPath, wavPath], { timeout: 5000 });
+      await runFile('afconvert', ['-f', 'WAVE', '-d', 'LEI16@22050', aiffPath, wavPath], { timeout: 5000 });
 
       // Read WAV as ArrayBuffer
       const buffer = fs.readFileSync(wavPath);
@@ -572,7 +691,6 @@ class TTSProvider {
   // arbitrary model output, and a file means no quoting rules, no length cap,
   // and nothing that could be read as script. See system-voices.js.
   async _windowsSapi(text) {
-    const { execFileSync } = require('child_process');
     const os = require('os');
     const path = require('path');
     const fs = require('fs');
@@ -594,9 +712,9 @@ class TTSProvider {
       // PowerShell's cold start is ~0.5-1s on top of synthesis, so this gets a
       // longer leash than `say`'s 15s.
       try {
-        execFileSync('powershell.exe', powerShellArgs(script), { timeout: 20000, stdio: ['ignore', 'ignore', 'pipe'] });
+        await runFile('powershell.exe', powerShellArgs(script), { timeout: 20000 });
       } catch (err) {
-        // execFileSync's own message is just "Command failed"; PowerShell's is
+        // execFile's own message is just "Command failed"; PowerShell's is
         // on stderr, and it's the only thing that says WHICH part broke.
         const detail = String(err.stderr || '').trim().split('\n')[0] || err.message;
         throw new Error(`Windows SAPI synthesis failed: ${detail}`);
